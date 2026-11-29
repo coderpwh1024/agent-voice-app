@@ -16,6 +16,14 @@ const memoryCategoryLabels = {
 };
 const imageReviewFirst = 'image_review_first';
 const imageReviewFirstText = '生成图片前先给我看画面方案，明确要求直接生成时再提交。';
+const procedureDomains = ['image', 'video', 'email', 'chat', 'general'];
+const procedureDomainLabels = {
+  'image': '图片',
+  'video': '视频',
+  'email': '邮件',
+  'chat': '对话',
+  'general': '通用',
+};
 const _factKeys = {
   'preferred_name',
   'response_style',
@@ -25,6 +33,7 @@ const _factKeys = {
   'decision',
 };
 const _memoryTopics = {'image', 'video', 'email', 'project', 'other'};
+final procedureKeyPattern = RegExp(r'^[a-z][a-z0-9_]{0,63}$');
 final memoryIdPattern = RegExp(
   r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
 );
@@ -41,16 +50,21 @@ class DeviceMemoryEntry {
     this.sourceTime,
     this.factKey,
     this.subject,
+    this.scope,
+    this.aliases = const [],
     this.topic,
     this.eventAt,
     this.procedureKey,
+    this.procedureDomain,
     this.version = 1,
   });
 
   final String id, text, category, updatedAt;
   final String? sourceId, sourceText, threadId;
   final String? sourceTime;
-  final String? factKey, subject, topic, eventAt, procedureKey;
+  final String? factKey, subject, scope, topic, eventAt;
+  final List<String> aliases;
+  final String? procedureKey, procedureDomain;
   final int version;
 
   DateTime? get eventTime =>
@@ -71,9 +85,12 @@ class DeviceMemoryEntry {
     if (sourceTime != null) 'source_time': sourceTime,
     if (factKey != null) 'fact_key': factKey,
     if (subject != null) 'subject': subject,
+    if (scope != null) 'scope': scope,
+    if (aliases.isNotEmpty) 'aliases': aliases,
     if (topic != null) 'topic': topic,
     if (eventAt != null) 'event_at': eventAt,
     if (procedureKey != null) 'procedure_key': procedureKey,
+    if (procedureDomain != null) 'procedure_domain': procedureDomain,
   };
 
   Map<String, Object?> get reference => {
@@ -81,6 +98,21 @@ class DeviceMemoryEntry {
     'category': category,
     'text': text,
     if (procedureKey != null) 'procedure_key': procedureKey,
+  };
+
+  Map<String, Object?> referenceForVersion(int version) => {
+    'id': id,
+    'category': category,
+    'text': text,
+    if (version >= 2 && procedureKey != null) 'procedure_key': procedureKey,
+    if (version >= 3 && procedureDomain != null)
+      'procedure_domain': procedureDomain,
+    if (version >= 3 && factKey != null) 'fact_key': factKey,
+    if (version >= 3 && subject != null) 'subject': subject,
+    if (version >= 3 && scope != null) 'scope': scope,
+    if (version >= 3 && topic != null) 'topic': topic,
+    if (version >= 2 && category == 'episode' && eventAt != null)
+      'event_at': eventAt,
   };
 
   factory DeviceMemoryEntry.fromMetadata(
@@ -91,14 +123,35 @@ class DeviceMemoryEntry {
     final category = json['category'] as String;
     final factKey = json['fact_key'] as String?;
     final subject = (json['subject'] as String?)?.trim();
+    final scope = (json['scope'] as String?)?.trim();
     final topic = json['topic'] as String?;
     final eventAt = json['event_at'] as String?;
-    final procedureKey = json['procedure_key'] as String?;
+    final procedureKey = (json['procedure_key'] as String?)?.trim();
+    final procedureDomain = json['procedure_domain'] as String?;
+    final rawAliases = json['aliases'];
+    final aliases = <String>[];
+    if (rawAliases != null) {
+      if (rawAliases is! List || rawAliases.length > 5) {
+        throw const FormatException('记忆格式无效');
+      }
+      for (final item in rawAliases) {
+        if (item is! String) throw const FormatException('记忆格式无效');
+        final trimmed = item.trim();
+        if (trimmed.isEmpty || trimmed.runes.length > 60) {
+          throw const FormatException('记忆格式无效');
+        }
+        if (!aliases.contains(trimmed)) aliases.add(trimmed);
+      }
+    }
     if (!memoryIdPattern.hasMatch(id) ||
         !memoryCategories.contains(category) ||
         (category == 'procedure'
-            ? procedureKey != imageReviewFirst
+            ? (procedureKey == null ||
+                  !procedureKeyPattern.hasMatch(procedureKey))
             : procedureKey != null) ||
+        (procedureDomain != null &&
+            (category != 'procedure' ||
+                !procedureDomains.contains(procedureDomain))) ||
         (factKey != null &&
             (!_factKeys.contains(factKey) ||
                 category == 'procedure' ||
@@ -106,6 +159,7 @@ class DeviceMemoryEntry {
                 (category != 'profile' &&
                     (subject == null || subject.isEmpty)))) ||
         (subject != null && (subject.isEmpty || subject.runes.length > 60)) ||
+        (scope != null && (scope.isEmpty || scope.runes.length > 64)) ||
         (topic != null && !_memoryTopics.contains(topic)) ||
         (eventAt != null &&
             (category != 'episode' || DateTime.tryParse(eventAt) == null)) ||
@@ -126,9 +180,12 @@ class DeviceMemoryEntry {
       sourceTime: json['source_time'] as String?,
       factKey: factKey,
       subject: subject,
+      scope: scope,
+      aliases: List.unmodifiable(aliases),
       topic: topic,
       eventAt: eventAt,
       procedureKey: procedureKey,
+      procedureDomain: procedureDomain,
       version: json['version'] as int? ?? 1,
     );
   }

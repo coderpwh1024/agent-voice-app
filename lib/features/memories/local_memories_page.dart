@@ -15,7 +15,7 @@ import 'memory_widgets.dart';
 const _layers = [
   (
     title: '语义记忆',
-    description: '当前的事实与偏好',
+    description: '核心画像、人物与项目事实',
     categories: ['profile', 'person', 'project'],
   ),
   (title: '情景记忆', description: '过去发生的事', categories: ['episode']),
@@ -137,6 +137,10 @@ class _LocalMemoriesPageState extends State<LocalMemoriesPage> {
   Future<void> _edit([DeviceMemoryEntry? entry]) async {
     final editor = TextEditingController(text: entry?.text ?? '');
     var category = entry?.category ?? 'profile';
+    var procedureDomain = entry?.procedureDomain ?? 'general';
+    final canSuggestImageTemplate =
+        entry == null &&
+        !_store.entries.any((item) => item.procedureKey == imageReviewFirst);
     final route = DialogRoute<bool>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
@@ -145,6 +149,7 @@ class _LocalMemoriesPageState extends State<LocalMemoriesPage> {
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 DropdownButtonFormField<String>(
                   initialValue: category,
@@ -160,19 +165,47 @@ class _LocalMemoriesPageState extends State<LocalMemoriesPage> {
                       .toList(),
                   onChanged: (value) => setDialogState(() => category = value!),
                 ),
+                if (category == 'procedure') ...[
+                  const SizedBox(height: 16),
+                  DropdownButtonFormField<String>(
+                    initialValue: procedureDomain,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: '适用范围'),
+                    items: procedureDomains
+                        .map(
+                          (value) => DropdownMenuItem(
+                            value: value,
+                            child: Text(procedureDomainLabels[value]!),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (value) =>
+                        setDialogState(() => procedureDomain = value!),
+                  ),
+                ],
                 const SizedBox(height: 16),
-                if (category == 'procedure')
-                  const Text(imageReviewFirstText)
-                else
-                  TextField(
-                    controller: editor,
-                    onChanged: (_) => setDialogState(() {}),
-                    minLines: 3,
-                    maxLines: 8,
-                    maxLength: 1000,
-                    decoration: const InputDecoration(
-                      labelText: '记忆内容',
-                      hintText: '例如：日常回答尽量简短。',
+                TextField(
+                  controller: editor,
+                  onChanged: (_) => setDialogState(() {}),
+                  minLines: 3,
+                  maxLines: 8,
+                  maxLength: 1000,
+                  decoration: InputDecoration(
+                    labelText: category == 'procedure' ? '流程规则' : '记忆内容',
+                    hintText: category == 'procedure'
+                        ? '例如：$imageReviewFirstText'
+                        : '例如：日常回答尽量简短。',
+                  ),
+                ),
+                if (category == 'procedure' && canSuggestImageTemplate)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton(
+                      onPressed: () => setDialogState(() {
+                        editor.text = imageReviewFirstText;
+                        procedureDomain = 'image';
+                      }),
+                      child: const Text('填入“生图前先看方案”模板'),
                     ),
                   ),
               ],
@@ -184,8 +217,7 @@ class _LocalMemoriesPageState extends State<LocalMemoriesPage> {
               child: const Text('取消'),
             ),
             FilledButton(
-              onPressed:
-                  category == 'procedure' || editor.text.trim().isNotEmpty
+              onPressed: editor.text.trim().isNotEmpty
                   ? () => Navigator.pop(dialogContext, true)
                   : null,
               child: const Text('保存到手机'),
@@ -199,7 +231,21 @@ class _LocalMemoriesPageState extends State<LocalMemoriesPage> {
     await route.completed;
     editor.dispose();
     if (saved == true && mounted) {
-      await _run(() => _store.save(text, category, previous: entry));
+      await _run(
+        () => _store.save(
+          text,
+          category,
+          previous: entry,
+          procedureKey: category == 'procedure'
+              ? (entry?.category == 'procedure'
+                    ? entry?.procedureKey
+                    : (text.trim() == imageReviewFirstText
+                          ? imageReviewFirst
+                          : null))
+              : null,
+          procedureDomain: category == 'procedure' ? procedureDomain : null,
+        ),
+      );
     }
   }
 
@@ -308,9 +354,7 @@ class _LocalMemoriesPageState extends State<LocalMemoriesPage> {
     final palette = AppPalette(context);
     final muted = TextStyle(color: palette.muted, fontSize: 13, height: 1.6);
     final entries =
-        _store.entries
-            .where((entry) => entry.text.toLowerCase().contains(_query))
-            .toList()
+        _store.entries.where((entry) => _matchesQuery(entry, _query)).toList()
           ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
     final groups = [
       for (final layer in _layers)
@@ -411,7 +455,9 @@ class _LocalMemoriesPageState extends State<LocalMemoriesPage> {
                         SwitchListTile(
                           contentPadding: EdgeInsets.zero,
                           title: const Text('自动整理新记忆'),
-                          subtitle: const Text('关闭会取消待整理内容和候选，已保存记忆会保留。'),
+                          subtitle: const Text(
+                            '符合分层条件的记忆会自动写入本机；删除、清空或敏感变更仍会先请你确认。关闭会取消待整理内容和候选，已保存记忆会保留。',
+                          ),
                           value: _store.automatic,
                           onChanged: canManage
                               ? (value) => _run(
@@ -431,7 +477,7 @@ class _LocalMemoriesPageState extends State<LocalMemoriesPage> {
                         ),
                         const SizedBox(height: 8),
                         Text(
-                          '正文保存在手机的 MEMORY.md。对话时发送相关参考，整理时发送该条输入。记忆没有云备份，可通过右上角菜单复制 Markdown 备份。',
+                          '正文保存在手机的 MEMORY.md。对话时自动携带核心画像、常用流程与相关参考；符合分层条件的更新直接落盘，删除或敏感变更会先请你确认。记忆没有云备份，可通过右上角菜单复制 Markdown 备份。',
                           style: muted,
                         ),
                       ],
@@ -468,6 +514,10 @@ class _LocalMemoriesPageState extends State<LocalMemoriesPage> {
                                     await _store.process(
                                       _api.extractLocalMemories,
                                       version: capabilities.localMemoryVersion,
+                                      coreSlots:
+                                          capabilities.localMemoryCoreSlots,
+                                      autoApplyLayered: capabilities
+                                          .localMemoryAutoApplyLayered,
                                     );
                                   })
                                 : null,
@@ -483,14 +533,32 @@ class _LocalMemoriesPageState extends State<LocalMemoriesPage> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(
-                                  switch (proposal['action']) {
-                                    'clear' => '清空全部记忆',
-                                    'delete' => '删除记忆',
-                                    'update' => '修改记忆',
-                                    _ => '新增记忆',
-                                  },
-                                  style: Theme.of(context).textTheme.titleSmall,
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 2,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    Text(
+                                      switch (proposal['action']) {
+                                        'clear' => '清空全部记忆',
+                                        'delete' => '删除记忆',
+                                        'update' => '修改记忆',
+                                        _ => '新增记忆',
+                                      },
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .titleSmall,
+                                    ),
+                                    if (memoryCategoryLabels[proposal['category']]
+                                        case final categoryLabel?)
+                                      Text(
+                                        categoryLabel,
+                                        style: muted.copyWith(
+                                          color: palette.accentInk,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                  ],
                                 ),
                                 if ((proposal['text'] as String? ?? '')
                                     .isNotEmpty) ...[
@@ -635,6 +703,19 @@ class _LocalMemoriesPageState extends State<LocalMemoriesPage> {
       ),
     );
   }
+
+  bool _matchesQuery(DeviceMemoryEntry entry, String query) {
+    if (query.isEmpty) return true;
+    final domainLabel = entry.procedureDomain == null
+        ? null
+        : procedureDomainLabels[entry.procedureDomain];
+    return entry.text.toLowerCase().contains(query) ||
+        (entry.subject?.toLowerCase().contains(query) ?? false) ||
+        (entry.scope?.toLowerCase().contains(query) ?? false) ||
+        (entry.procedureKey?.toLowerCase().contains(query) ?? false) ||
+        (domainLabel?.toLowerCase().contains(query) ?? false) ||
+        entry.aliases.any((alias) => alias.toLowerCase().contains(query));
+  }
 }
 
 class _MemoryEntry extends StatelessWidget {
@@ -653,16 +734,31 @@ class _MemoryEntry extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = AppPalette(context);
     final metadata = TextStyle(color: palette.muted, fontSize: 12, height: 1.6);
+    final domainLabel = entry.category == 'procedure'
+        ? procedureDomainLabels[entry.procedureDomain]
+        : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const SizedBox(height: 16),
-        Text(
-          memoryCategoryLabels[entry.category]!,
-          style: metadata.copyWith(
-            color: palette.accentInk,
-            fontWeight: FontWeight.w600,
-          ),
+        Wrap(
+          spacing: 6,
+          runSpacing: 2,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              memoryCategoryLabels[entry.category]!,
+              style: metadata.copyWith(
+                color: palette.accentInk,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            if (domainLabel != null) Text('· $domainLabel', style: metadata),
+            if (entry.subject case final subject?)
+              Text('· $subject', style: metadata),
+            if (entry.scope case final scope?)
+              Text('· $scope', style: metadata),
+          ],
         ),
         const SizedBox(height: 6),
         SelectableText(

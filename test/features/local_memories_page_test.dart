@@ -254,4 +254,84 @@ void main() {
       },
     );
   }
+
+  testWidgets('supports multiple procedures and adding a custom procedure', (
+    tester,
+  ) async {
+    final folder = (await tester.runAsync(
+      () => Directory.systemTemp.createTemp('local-memory-proc-ui-'),
+    ))!;
+    final store = LocalMemoryStore(directory: () async => folder);
+    await tester.runAsync(() async {
+      await store.save(
+        imageReviewFirstText,
+        'procedure',
+        procedureKey: imageReviewFirst,
+        procedureDomain: 'image',
+      );
+      await store.save(
+        '发邮件前先展示草稿。',
+        'procedure',
+        procedureKey: 'email_draft_first',
+        procedureDomain: 'email',
+      );
+    });
+    addTearDown(() async {
+      store.dispose();
+      await folder.delete(recursive: true);
+    });
+    tester.view.physicalSize = const Size(320, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.build(Brightness.light),
+        home: LocalMemoriesPage(
+          config: const AppConfig(
+            baseUrl: 'http://localhost',
+            accessToken: 'test',
+            userId: '42',
+          ),
+          store: store,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('2 条已保存记忆'), findsOneWidget);
+    final scroller = find
+        .descendant(
+          of: find.byType(LocalMemoriesPage),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(
+      find.text('发邮件前先展示草稿。'),
+      200,
+      scrollable: scroller,
+    );
+    expect(find.text('发邮件前先展示草稿。'), findsOneWidget);
+    expect(find.text('· 邮件'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('添加记忆'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButtonFormField<String>).last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('常用流程').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, '生成视频前先确认画幅。');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存到手机'));
+    await tester.pumpAndSettle();
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pumpAndSettle();
+    expect(
+      store.entries.where((entry) => entry.category == 'procedure'),
+      hasLength(3),
+    );
+    expect(store.entries.any((entry) => entry.text == '生成视频前先确认画幅。'), isTrue);
+    expect(tester.takeException(), isNull);
+  });
 }

@@ -175,6 +175,8 @@ class VoiceSessionController extends ChangeNotifier {
       store.process(
         _api.extractLocalMemories,
         version: _capabilities?.localMemoryVersion ?? 1,
+        coreSlots: _capabilities?.localMemoryCoreSlots,
+        autoApplyLayered: _capabilities?.localMemoryAutoApplyLayered,
       ),
     );
   }
@@ -1336,6 +1338,7 @@ class VoiceSessionController extends ChangeNotifier {
           final context = await _localMemory!.context(
             event['text'] as String? ?? '',
             version: _capabilities?.localMemoryVersion ?? 1,
+            coreSlots: _capabilities?.localMemoryCoreSlots,
           );
           if (socket != _socket) break;
           socket.sendJson(
@@ -1377,6 +1380,8 @@ class VoiceSessionController extends ChangeNotifier {
             store.process(
               _api.extractLocalMemories,
               version: _capabilities?.localMemoryVersion ?? 1,
+              coreSlots: _capabilities?.localMemoryCoreSlots,
+              autoApplyLayered: _capabilities?.localMemoryAutoApplyLayered,
             ),
           );
         } catch (_) {

@@ -137,6 +137,8 @@ class VoiceCapabilities {
     this.inputModes = const ['conversation'],
     this.localMemory = false,
     this.localMemoryVersion = 1,
+    this.localMemoryCoreSlots = false,
+    this.localMemoryAutoApplyLayered = false,
   });
 
   factory VoiceCapabilities.fromJson(Map<String, dynamic> json) {
@@ -168,6 +170,23 @@ class VoiceCapabilities {
         voiceOptions.any((option) => option.id == configuredDefault)
         ? configuredDefault
         : voiceOptions.firstOrNull?.id;
+    final localMemoryMap = json['local_memory'] is Map
+        ? Map<String, dynamic>.from(json['local_memory'] as Map)
+        : null;
+    final rawLayeredVersion = localMemoryMap?['layered_version'];
+    final localMemoryVersion = rawLayeredVersion is int
+        ? rawLayeredVersion.clamp(1, 3)
+        : 1;
+    final localMemoryCoreSlots = localMemoryMap == null
+        ? false
+        : localMemoryMap.containsKey('core_slots')
+        ? localMemoryMap['core_slots'] == true
+        : localMemoryVersion >= 3;
+    final localMemoryAutoApplyLayered = localMemoryMap == null
+        ? false
+        : localMemoryMap.containsKey('auto_apply_layered')
+        ? localMemoryMap['auto_apply_layered'] == true
+        : localMemoryVersion >= 3;
 
     return VoiceCapabilities(
       enabled: json['enabled'] as bool? ?? false,
@@ -195,20 +214,20 @@ class VoiceCapabilities {
               .whereType<String>()
               .toList(growable: false),
       localMemory:
-          json['local_memory'] is Map &&
-          (json['local_memory'] as Map)['enabled'] == true &&
-          (json['local_memory'] as Map)['version'] == 1,
-      localMemoryVersion:
-          json['local_memory'] is Map &&
-              (json['local_memory'] as Map)['layered_version'] == 2
-          ? 2
-          : 1,
+          localMemoryMap != null &&
+          localMemoryMap['enabled'] == true &&
+          localMemoryMap['version'] == 1,
+      localMemoryVersion: localMemoryVersion,
+      localMemoryCoreSlots: localMemoryCoreSlots,
+      localMemoryAutoApplyLayered: localMemoryAutoApplyLayered,
     );
   }
 
   final bool enabled;
   final bool localMemory;
   final int localMemoryVersion;
+  final bool localMemoryCoreSlots;
+  final bool localMemoryAutoApplyLayered;
   final int protocolVersion;
   final List<VoiceOption> voiceOptions;
   final String? defaultVoice;

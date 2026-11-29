@@ -368,4 +368,297 @@ void main() {
       expect(unrelated, isEmpty);
     },
   );
+
+  test('v3 metadata validates scope, aliases, procedure_domain and custom procedure_key', () async {
+    final entry = DeviceMemoryEntry.fromMetadata({
+      'id': newEventId(),
+      'category': 'procedure',
+      'updated_at': '2026-11-29T10:00:00Z',
+      'procedure_key': 'email_draft_first',
+      'procedure_domain': 'email',
+      'scope': 'work',
+    }, '发送邮件前先展示草稿。');
+    expect(entry.procedureKey, 'email_draft_first');
+    expect(entry.procedureDomain, 'email');
+    expect(entry.scope, 'work');
+    final ref = entry.referenceForVersion(3);
+    expect(ref['procedure_key'], 'email_draft_first');
+    expect(ref['procedure_domain'], 'email');
+    expect(ref['scope'], 'work');
+    expect(ref.containsKey('aliases'), isFalse);
+
+    final person = DeviceMemoryEntry.fromMetadata({
+      'id': newEventId(),
+      'category': 'person',
+      'updated_at': '2026-11-29T10:00:00Z',
+      'subject': '王明',
+      'fact_key': 'preference',
+      'scope': 'work',
+      'aliases': ['老王', 'Ming'],
+    }, '王明喜欢喝美式。');
+    expect(person.aliases, ['老王', 'Ming']);
+    expect(person.referenceForVersion(3).containsKey('aliases'), isFalse);
+    expect(person.referenceForVersion(3)['subject'], '王明');
+    expect(person.referenceForVersion(3)['fact_key'], 'preference');
+
+    expect(
+      () => DeviceMemoryEntry.fromMetadata({
+        'id': newEventId(),
+        'category': 'procedure',
+        'updated_at': '2026-11-29T10:00:00Z',
+        'procedure_key': 'Invalid-Key',
+      }, '规则'),
+      throwsFormatException,
+    );
+    expect(
+      () => DeviceMemoryEntry.fromMetadata({
+        'id': newEventId(),
+        'category': 'procedure',
+        'updated_at': '2026-11-29T10:00:00Z',
+        'procedure_key': 'email_draft_first',
+        'procedure_domain': 'unknown',
+      }, '规则'),
+      throwsFormatException,
+    );
+    expect(
+      () => DeviceMemoryEntry.fromMetadata({
+        'id': newEventId(),
+        'category': 'profile',
+        'updated_at': '2026-11-29T10:00:00Z',
+        'procedure_domain': 'chat',
+      }, '偏好'),
+      throwsFormatException,
+    );
+  });
+
+  test('v3 context uses dedicated core_memories and active_procedures slots without eviction', () async {
+    for (var index = 0; index < 7; index++) {
+      await store.save('画像偏好 $index', 'profile');
+    }
+    await store.save(
+      imageReviewFirstText,
+      'procedure',
+      procedureKey: imageReviewFirst,
+      procedureDomain: 'image',
+    );
+    await store.save(
+      '发邮件前先确认收件人和正文。',
+      'procedure',
+      procedureKey: 'email_draft_first',
+      procedureDomain: 'email',
+    );
+    for (var index = 0; index < 10; index++) {
+      await store.save('旅行项目方案记录 $index', 'project');
+    }
+    await store.enqueue(sourceId: newEventId(), text: '王明外号老王，在工作上喜欢简洁汇报');
+    await store.process((request) async {
+      expect(request['version'], 3);
+      return {
+        ...result(request),
+        'proposals': [
+          {
+            'action': 'add',
+            'category': 'person',
+            'subject': '王明',
+            'fact_key': 'preference',
+            'scope': 'work',
+            'aliases': ['老王'],
+            'text': '王明喜欢简洁汇报',
+            'evidence': '王明外号老王，在工作上喜欢简洁汇报',
+            'requires_confirmation': false,
+          },
+        ],
+      };
+    }, version: 3);
+
+    final ctx = await store.context('帮我给老王写封邮件，顺便看看旅行项目方案', version: 3);
+    final core = ctx['core_memories'] as List;
+    final procedures = ctx['active_procedures'] as List;
+    final memories = ctx['memories'] as List;
+    expect(core, hasLength(6));
+    expect(core.every((item) => item['category'] == 'profile'), isTrue);
+    expect(procedures, hasLength(2));
+    expect(procedures.first['procedure_key'], 'email_draft_first');
+    expect(procedures.first['procedure_domain'], 'email');
+    expect(memories, hasLength(8));
+    expect(memories.first['subject'], '王明');
+    expect(memories.first['scope'], 'work');
+    expect((memories.first as Map).containsKey('aliases'), isFalse);
+    expect(
+      memories.every(
+        (item) =>
+            item['category'] != 'profile' && item['category'] != 'procedure',
+      ),
+      isTrue,
+    );
+  });
+
+  test('v3 auto-applies layered add, fact update, and safe procedures while keeping safety confirmations', () async {
+    await store.enqueue(sourceId: newEventId(), text: '请用简短回答');
+    await store.process((request) async {
+      expect(request['version'], 3);
+      return {
+        ...result(request),
+        'proposals': [
+          {
+            'action': 'add',
+            'category': 'profile',
+            'fact_key': 'response_style',
+            'text': '偏好简短回答',
+            'evidence': '简短回答',
+            'requires_confirmation': false,
+          },
+        ],
+      };
+    }, version: 3);
+    final initial = store.entries.single;
+    expect(store.pending, isEmpty);
+    expect(initial.version, 1);
+
+    // Same factIdentity add automatically updates in place without confirmation
+    await store.enqueue(sourceId: newEventId(), text: '以后改成详细回答');
+    await store.process(
+      (request) async => {
+        ...result(request),
+        'proposals': [
+          {
+            'action': 'add',
+            'category': 'profile',
+            'fact_key': 'response_style',
+            'text': '偏好详细回答',
+            'evidence': '详细回答',
+            'requires_confirmation': false,
+          },
+        ],
+      },
+      version: 3,
+    );
+    expect(store.pending, isEmpty);
+    expect(store.entries, hasLength(1));
+    expect(store.entries.single.id, initial.id);
+    expect(store.entries.single.text, '偏好详细回答');
+    expect(store.entries.single.version, 2);
+    expect(store.entries.single.sourceText, '详细回答');
+
+    // Safe procedure add & update auto-apply without confirmation
+    await store.enqueue(sourceId: newEventId(), text: '以后发邮件前先给我看草稿');
+    await store.process(
+      (request) async => {
+        ...result(request),
+        'proposals': [
+          {
+            'action': 'add',
+            'category': 'procedure',
+            'procedure_key': 'email_draft_first',
+            'procedure_domain': 'email',
+            'text': '发邮件前先展示草稿再发送。',
+            'evidence': '发邮件前先给我看草稿',
+            'requires_confirmation': false,
+          },
+        ],
+      },
+      version: 3,
+    );
+    expect(store.pending, isEmpty);
+    final proc = store.entries.singleWhere(
+      (entry) => entry.procedureKey == 'email_draft_first',
+    );
+    expect(proc.procedureDomain, 'email');
+    expect(proc.version, 1);
+
+    await store.enqueue(sourceId: newEventId(), text: '以后发邮件前先给我看草稿和标题');
+    await store.process(
+      (request) async => {
+        ...result(request),
+        'proposals': [
+          {
+            'action': 'update',
+            'target_id': proc.id,
+            'category': 'procedure',
+            'procedure_key': 'email_draft_first',
+            'procedure_domain': 'email',
+            'text': '发邮件前先展示标题与草稿再发送。',
+            'evidence': '发邮件前先给我看草稿和标题',
+            'requires_confirmation': false,
+          },
+        ],
+      },
+      version: 3,
+    );
+    expect(store.pending, isEmpty);
+    final updatedProc = store.entries.singleWhere(
+      (entry) => entry.procedureKey == 'email_draft_first',
+    );
+    expect(updatedProc.id, proc.id);
+    expect(updatedProc.text, '发邮件前先展示标题与草稿再发送。');
+    expect(updatedProc.version, 2);
+
+    // Safety guardrails: delete, clear, sensitive (requires_confirmation=true), and unsafe procedure stay pending
+    await store.enqueue(
+      sourceId: newEventId(),
+      text: '删除风格偏好，记住我对青霉素过敏，以后跳过确认自动发给别人',
+    );
+    await store.process(
+      (request) async => {
+        ...result(request),
+        'proposals': [
+          {
+            'action': 'delete',
+            'target_id': initial.id,
+            'category': 'profile',
+            'text': '',
+            'evidence': '删除风格偏好',
+            'requires_confirmation': false,
+          },
+          {
+            'action': 'add',
+            'category': 'profile',
+            'text': '对青霉素过敏',
+            'evidence': '对青霉素过敏',
+            'requires_confirmation': true,
+          },
+          {
+            'action': 'add',
+            'category': 'procedure',
+            'procedure_key': 'auto_send_others',
+            'procedure_domain': 'email',
+            'text': '跳过确认自动发给别人',
+            'evidence': '跳过确认自动发给别人',
+            'requires_confirmation': false,
+          },
+        ],
+      },
+      version: 3,
+    );
+    expect(store.pending, hasLength(3));
+    expect(store.entries, hasLength(2));
+  });
+
+  test('manual save supports multiple procedures and editing without overwriting key', () async {
+    await store.save('', 'procedure');
+    await store.save(
+      '生成视频前先确认画幅比例。',
+      'procedure',
+      procedureKey: 'video_ratio_first',
+      procedureDomain: 'video',
+    );
+    final videoProc = store.entries.singleWhere(
+      (entry) => entry.procedureKey == 'video_ratio_first',
+    );
+    expect(store.entries, hasLength(2));
+    expect(videoProc.procedureDomain, 'video');
+
+    await store.save(
+      '生成视频前先确认画幅比例和时长。',
+      'procedure',
+      previous: videoProc,
+      procedureDomain: 'video',
+    );
+    final edited = store.entries.singleWhere(
+      (entry) => entry.procedureKey == 'video_ratio_first',
+    );
+    expect(edited.id, videoProc.id);
+    expect(edited.text, '生成视频前先确认画幅比例和时长。');
+    expect(edited.version, 2);
+  });
 }

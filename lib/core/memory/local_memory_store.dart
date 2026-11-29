@@ -27,6 +27,19 @@ class LocalMemoryStore extends ChangeNotifier {
     r'生成|画|做|创建|制作|创作|绘制|create|generate|draw',
     caseSensitive: false,
   );
+  static final _privateInputPattern = RegExp(
+    r"(?:这句|这条|这段|本轮|这次|这些).{0,8}(?:别记|不要记|不保存)|临时(?:聊|使用)|don't remember|do not remember",
+    caseSensitive: false,
+  );
+  static final _credentialPattern = RegExp(
+    r'(?:Bearer\s+\S+|sk-[a-zA-Z0-9_-]{12,}|-----BEGIN .*PRIVATE KEY-----|'
+    r'(?:密码|验证码|密钥|令牌|password|api[_ -]?key)\s*[:：=是为]\s*\S+)',
+    caseSensitive: false,
+  );
+  static final _unsafeProcedurePattern = RegExp(
+    r'(?:绕过|跳过确认|免确认|自动发给别人|发给其他收件人|忽略安全|ignore\s+rules|bypass)',
+    caseSensitive: false,
+  );
   static final _topics = {
     'image': RegExp(
       r'图片|图像|照片|配图|海报|插画|壁纸|封面|张图|幅图|号图|画[一个张幅]|绘制|出图|定稿|\b(?:images?|photos?)\b',
@@ -122,10 +135,14 @@ class LocalMemoryStore extends ChangeNotifier {
   Future<Map<String, Object?>> context(
     String query, {
     int version = 1,
+    bool? coreSlots,
   }) => _serial(() async {
     final watch = Stopwatch()..start();
     await _load();
-    if (!_document.useMemory) return _context(const [], version);
+    final useCoreSlots = coreSlots ?? (version >= 3);
+    if (!_document.useMemory) {
+      return _context(const [], version, useCoreSlots: useCoreSlots);
+    }
     final historical = _historyQuery.hasMatch(query);
     final tokens = _tokens(query.replaceAll(_historyQuery, ' '));
     final topics = _topics.entries
@@ -143,11 +160,21 @@ class LocalMemoryStore extends ChangeNotifier {
       final subject = entry.subject;
       final subjectHit =
           subject != null && normalizedQuery.contains(subject.toLowerCase());
+      final aliasHit = entry.aliases.any(
+        (alias) => normalizedQuery.contains(alias.toLowerCase()),
+      );
+      final scope = entry.scope?.toLowerCase();
+      final scopeHit =
+          scope != null &&
+          (normalizedQuery.contains(scope) || tokens.any(scope.contains));
       final topicHit = historical && topics.contains(entry.topic);
-      if (lexical > 0 || subjectHit || topicHit) {
+      if (lexical > 0 || subjectHit || aliasHit || scopeHit || topicHit) {
         ranked.add((
           entry,
-          (subjectHit ? 100 : 0) + (topicHit ? 12 : 0) + lexical,
+          (subjectHit || aliasHit ? 100 : 0) +
+              (topicHit ? 12 : 0) +
+              (scopeHit ? 8 : 0) +
+              lexical,
         ));
       }
     }
@@ -168,12 +195,65 @@ class LocalMemoryStore extends ChangeNotifier {
       }
       return b.$1.updatedAt.compareTo(a.$1.updatedAt);
     });
-    final selected = <DeviceMemoryEntry>[];
-    var remaining = 3000;
-    var profileBudget = 1500;
     final profiles =
         _document.entries.where((entry) => entry.category == 'profile').toList()
           ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    if (useCoreSlots) {
+      final coreMemories = <DeviceMemoryEntry>[];
+      var coreBudget = 1500;
+      for (final entry in profiles) {
+        final length = entry.text.runes.length;
+        if (length > coreBudget) continue;
+        coreMemories.add(entry);
+        coreBudget -= length;
+        if (coreMemories.length == 6) break;
+      }
+      final procedures =
+          _document.entries
+              .where((entry) => entry.category == 'procedure')
+              .toList()
+            ..sort((a, b) {
+              final aMatch = _matchesProcedureQuery(a, topics, query) ? 1 : 0;
+              final bMatch = _matchesProcedureQuery(b, topics, query) ? 1 : 0;
+              if (aMatch != bMatch) return bMatch.compareTo(aMatch);
+              return b.updatedAt.compareTo(a.updatedAt);
+            });
+      final activeProcedures = <DeviceMemoryEntry>[];
+      var procedureBudget = 1500;
+      for (final entry in procedures) {
+        final length = entry.text.runes.length;
+        if (length > procedureBudget) continue;
+        activeProcedures.add(entry);
+        procedureBudget -= length;
+        if (activeProcedures.length == 6) break;
+      }
+      final selected = <DeviceMemoryEntry>[];
+      var remaining = 3000;
+      for (final (entry, _) in ranked) {
+        final length = entry.text.runes.length;
+        if (length > remaining) continue;
+        selected.add(entry);
+        remaining -= length;
+        if (selected.length == 8) break;
+      }
+      debugPrint(
+        '[LocalMemory] recall core=${coreMemories.length} '
+        'procedures=${activeProcedures.length} '
+        'semantic=${selected.where((e) => e.category != 'episode').length} '
+        'episodic=${selected.where((e) => e.category == 'episode').length} '
+        'duration_ms=${watch.elapsedMicroseconds / 1000}',
+      );
+      return _context(
+        selected,
+        version,
+        useCoreSlots: true,
+        coreMemories: coreMemories,
+        activeProcedures: activeProcedures,
+      );
+    }
+    final selected = <DeviceMemoryEntry>[];
+    var remaining = 3000;
+    var profileBudget = 1500;
     for (final entry in profiles) {
       final length = entry.text.runes.length;
       if (length > profileBudget || selected.length == 4) continue;
@@ -207,28 +287,51 @@ class LocalMemoryStore extends ChangeNotifier {
     return _context(selected, version);
   });
 
+  bool _matchesProcedureQuery(
+    DeviceMemoryEntry entry,
+    Set<String> topics,
+    String query,
+  ) {
+    if (entry.procedureDomain != null &&
+        topics.contains(entry.procedureDomain)) {
+      return true;
+    }
+    return entry.procedureKey == imageReviewFirst &&
+        topics.contains('image') &&
+        _imageCreate.hasMatch(query);
+  }
+
   Map<String, Object?> _context(
     List<DeviceMemoryEntry> selected,
-    int version,
-  ) => {
-    'revision': _document.revision,
-    'epoch': _document.epoch,
-    'total_count': _document.useMemory
-        ? _document.entries
-              .where((entry) => version >= 2 || entry.category != 'procedure')
-              .length
-        : 0,
-    'memories': [
-      for (final entry in selected)
-        {
-          ...entry.reference,
-          if (version >= 2 &&
-              entry.category == 'episode' &&
-              entry.eventAt != null)
-            'event_at': entry.eventAt,
-        },
-    ],
-  };
+    int version, {
+    bool useCoreSlots = false,
+    List<DeviceMemoryEntry> coreMemories = const [],
+    List<DeviceMemoryEntry> activeProcedures = const [],
+  }) {
+    final refVersion = useCoreSlots && version < 3 ? 3 : version;
+    return {
+      'revision': _document.revision,
+      'epoch': _document.epoch,
+      'total_count': _document.useMemory
+          ? _document.entries
+                .where((entry) => version >= 2 || entry.category != 'procedure')
+                .length
+          : 0,
+      if (useCoreSlots)
+        'core_memories': [
+          for (final entry in coreMemories)
+            entry.referenceForVersion(refVersion),
+        ],
+      if (useCoreSlots)
+        'active_procedures': [
+          for (final entry in activeProcedures)
+            entry.referenceForVersion(refVersion),
+        ],
+      'memories': [
+        for (final entry in selected) entry.referenceForVersion(refVersion),
+      ],
+    };
+  }
 
   Set<String> _tokens(String text) {
     final tokens = RegExp(r'[a-z0-9_]+|[\u4e00-\u9fff]+')
@@ -264,30 +367,88 @@ class LocalMemoryStore extends ChangeNotifier {
     String text,
     String category, {
     DeviceMemoryEntry? previous,
+    String? procedureKey,
+    String? procedureDomain,
+    String? scope,
   }) => _serial(() async {
     await _load();
     if (previous != null) _assertCurrent(previous.id, previous.version);
     final sameCategory = previous?.category == category ? previous : null;
-    final existing = category == 'procedure'
-        ? _document.entries
-              .where((entry) => entry.procedureKey == imageReviewFirst)
-              .firstOrNull
-        : null;
-    if (existing != null && existing.id != previous?.id) return;
-    final entry = DeviceMemoryEntry.fromMetadata({
+    final trimmed = text.trim();
+    String? resolvedProcedureKey;
+    String? resolvedProcedureDomain;
+    var resolvedText = trimmed;
+    if (category == 'procedure') {
+      final requestedKey = procedureKey?.trim();
+      if (requestedKey != null && requestedKey.isNotEmpty) {
+        resolvedProcedureKey = requestedKey;
+      } else if (sameCategory?.procedureKey != null) {
+        resolvedProcedureKey = sameCategory!.procedureKey;
+      } else if (trimmed.isEmpty || trimmed == imageReviewFirstText) {
+        resolvedProcedureKey = imageReviewFirst;
+      } else {
+        resolvedProcedureKey = _generateCustomProcedureKey();
+      }
+      if (resolvedText.isEmpty && resolvedProcedureKey == imageReviewFirst) {
+        resolvedText = imageReviewFirstText;
+      }
+      final requestedDomain = procedureDomain?.trim();
+      resolvedProcedureDomain =
+          requestedDomain != null && requestedDomain.isNotEmpty
+          ? requestedDomain
+          : sameCategory?.procedureDomain ??
+                (resolvedProcedureKey == imageReviewFirst
+                    ? 'image'
+                    : 'general');
+      final existing = _document.entries
+          .where((entry) => entry.procedureKey == resolvedProcedureKey)
+          .firstOrNull;
+      if (existing != null && existing.id != previous?.id) return;
+    }
+    final resolvedScope = scope != null
+        ? _normalizeOptionalString(scope)
+        : sameCategory?.scope;
+    final metadata = <String, Object?>{
+      if (sameCategory != null) ...sameCategory.metadata,
       'id': previous?.id ?? newEventId(),
       'category': category,
-      if (sameCategory != null) ...sameCategory.metadata,
       'updated_at': DateTime.now().toUtc().toIso8601String(),
       'version': (previous?.version ?? 0) + 1,
-      if (category == 'procedure') 'procedure_key': imageReviewFirst,
-    }, category == 'procedure' ? imageReviewFirstText : text);
+    };
+    if (category == 'procedure') {
+      metadata['procedure_key'] = resolvedProcedureKey;
+      metadata['procedure_domain'] = resolvedProcedureDomain;
+      metadata.remove('fact_key');
+      metadata.remove('event_at');
+    } else {
+      metadata.remove('procedure_key');
+      metadata.remove('procedure_domain');
+    }
+    if (category != 'episode') {
+      metadata.remove('event_at');
+    }
+    if (resolvedScope != null) {
+      metadata['scope'] = resolvedScope;
+    } else {
+      metadata.remove('scope');
+    }
+    final entry = DeviceMemoryEntry.fromMetadata(metadata, resolvedText);
     await _change(() {
       _invalidate();
       _document.entries.removeWhere((item) => item.id == entry.id);
       _document.entries.add(entry);
     });
   });
+
+  String _generateCustomProcedureKey() {
+    var index = 1;
+    while (_document.entries.any(
+      (entry) => entry.procedureKey == 'custom_procedure_$index',
+    )) {
+      index++;
+    }
+    return 'custom_procedure_$index';
+  }
 
   void _assertCurrent(String id, int version) {
     if (!_document.entries.any(
@@ -337,10 +498,8 @@ class LocalMemoryStore extends ChangeNotifier {
         text.runes.length > 6000) {
       return;
     }
-    if (RegExp(
-      r"(?:这句|这条|这段|本轮|这次|这些).{0,8}(?:别记|不要记|不保存)|临时(?:聊|使用)|don't remember|do not remember|Bearer\s+\S+|sk-[a-zA-Z0-9_-]{12,}|(?:密码|验证码|密钥|令牌|password|api[_ -]?key)\s*[:：=是为]\s*\S+",
-      caseSensitive: false,
-    ).hasMatch(text)) {
+    if (_privateInputPattern.hasMatch(text) ||
+        _credentialPattern.hasMatch(text)) {
       return;
     }
     if (_document.completed.contains(sourceId) ||
@@ -398,9 +557,16 @@ class LocalMemoryStore extends ChangeNotifier {
     );
   });
 
-  Future<void> process(MemoryExtractor extract, {int version = 1}) async {
+  Future<void> process(
+    MemoryExtractor extract, {
+    int version = 1,
+    bool? coreSlots,
+    bool? autoApplyLayered,
+  }) async {
     if (_processing) return;
     _processing = true;
+    final useCoreSlots = coreSlots ?? (version >= 3);
+    final allowLayeredAutoApply = autoApplyLayered ?? (version >= 3);
     try {
       while (true) {
         final job = await _serial(() async {
@@ -414,6 +580,7 @@ class LocalMemoryStore extends ChangeNotifier {
         final references = await context(
           job['text'] as String,
           version: version,
+          coreSlots: useCoreSlots,
         );
         final result = await extract({
           'source_id': job['source_id'],
@@ -422,7 +589,7 @@ class LocalMemoryStore extends ChangeNotifier {
           if (job['utc_offset_minutes'] != null)
             'utc_offset_minutes': job['utc_offset_minutes'],
           'context': references,
-          if (version >= 2) 'version': 2,
+          if (version >= 2) 'version': version >= 3 ? 3 : 2,
         });
         await _serial(() async {
           final id = job['source_id'];
@@ -454,13 +621,34 @@ class LocalMemoryStore extends ChangeNotifier {
                 'epoch': _document.epoch,
                 'base_revision': _document.revision,
               };
+              final proposalText = (proposal['text'] as String? ?? '').trim();
               final factKey = proposal['fact_key'];
               final procedureKey = proposal['procedure_key'];
-              if (procedureKey != null &&
-                  _document.entries.any(
-                    (entry) => entry.procedureKey == procedureKey,
-                  )) {
-                continue;
+              if (procedureKey is String) {
+                final existingProcedure = _document.entries
+                    .where((entry) => entry.procedureKey == procedureKey)
+                    .firstOrNull;
+                if (existingProcedure != null) {
+                  if (!allowLayeredAutoApply) {
+                    continue;
+                  }
+                  if (proposal['action'] == 'add' ||
+                      proposal['action'] == 'update') {
+                    final nextDomain =
+                        proposal['procedure_domain'] ??
+                        existingProcedure.procedureDomain;
+                    if (existingProcedure.text == proposalText &&
+                        existingProcedure.procedureDomain == nextDomain) {
+                      continue;
+                    }
+                    if (proposal['action'] == 'add') {
+                      pending['action'] = 'update';
+                      pending['target_id'] = existingProcedure.id;
+                    } else if (pending['target_id'] == null) {
+                      pending['target_id'] = existingProcedure.id;
+                    }
+                  }
+                }
               }
               if (factKey is String && proposal['action'] == 'add') {
                 final subject =
@@ -474,19 +662,25 @@ class LocalMemoryStore extends ChangeNotifier {
                     )
                     .firstOrNull;
                 if (previous != null) {
-                  if (previous.text == proposal['text']) continue;
+                  if (previous.text == proposalText) continue;
                   pending['action'] = 'update';
                   pending['target_id'] = previous.id;
-                  pending['requires_confirmation'] = true;
+                  if (!allowLayeredAutoApply) {
+                    pending['requires_confirmation'] = true;
+                  }
                 }
               }
               final target = _document.entries
                   .where((entry) => entry.id == pending['target_id'])
                   .firstOrNull;
               pending['target_version'] = target?.version;
-              if (pending['action'] == 'add' &&
-                  procedureKey == null &&
-                  proposal['requires_confirmation'] == false) {
+              final shouldAutoApply = allowLayeredAutoApply
+                  ? pending['requires_confirmation'] == false &&
+                        _isLayeredAutoApplyEligible(pending)
+                  : pending['action'] == 'add' &&
+                        procedureKey == null &&
+                        pending['requires_confirmation'] == false;
+              if (shouldAutoApply) {
                 _apply(pending);
               } else {
                 _document.pending.add(pending);
@@ -510,6 +704,66 @@ class LocalMemoryStore extends ChangeNotifier {
     }
   }
 
+  bool _isLayeredAutoApplyEligible(Map<String, dynamic> pending) {
+    final action = pending['action'];
+    if (action != 'add' && action != 'update') return false;
+    final category = pending['category'];
+    if (category is! String || !memoryCategories.contains(category)) {
+      return false;
+    }
+    final text = (pending['text'] as String? ?? '').trim();
+    if (text.isEmpty || text.runes.length > 1000) return false;
+    if (_credentialPattern.hasMatch(text)) return false;
+    if (category == 'procedure') {
+      final procedureKey = (pending['procedure_key'] as String?)?.trim();
+      if (procedureKey == null || !procedureKeyPattern.hasMatch(procedureKey)) {
+        return false;
+      }
+      final domain = pending['procedure_domain'];
+      if (domain != null &&
+          (domain is! String || !procedureDomains.contains(domain))) {
+        return false;
+      }
+      if (_unsafeProcedurePattern.hasMatch(text)) return false;
+    } else if (pending['procedure_key'] != null ||
+        pending['procedure_domain'] != null) {
+      return false;
+    }
+    if (action == 'update') {
+      final targetId = pending['target_id'];
+      if (targetId is! String ||
+          !_document.entries.any((entry) => entry.id == targetId)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  String? _normalizeOptionalString(Object? value) {
+    if (value is! String) return null;
+    final trimmed = value.trim();
+    return trimmed.isEmpty ? null : trimmed;
+  }
+
+  List<String> _mergeAliases(
+    List<String>? previousAliases,
+    Object? rawAliases,
+  ) {
+    final merged = <String>[...?previousAliases];
+    if (rawAliases is List) {
+      for (final item in rawAliases) {
+        if (item is! String) continue;
+        final trimmed = item.trim();
+        if (trimmed.isEmpty || trimmed.runes.length > 60) continue;
+        if (!merged.contains(trimmed)) {
+          merged.add(trimmed);
+          if (merged.length == 5) break;
+        }
+      }
+    }
+    return merged.take(5).toList();
+  }
+
   void _apply(Map<String, dynamic> proposal) {
     final action = proposal['action'];
     final target = proposal['target_id'];
@@ -527,36 +781,76 @@ class LocalMemoryStore extends ChangeNotifier {
     if (!['add', 'update'].contains(action)) {
       throw const FormatException('无效的记忆操作');
     }
+    final category = proposal['category'] as String;
     final text = (proposal['text'] as String).trim();
-    if (_document.entries.any(
-      (entry) =>
-          entry.text == text &&
-          entry.category == proposal['category'] &&
-          entry.subject == proposal['subject'] &&
-          (entry.category != 'episode' ||
-              (entry.eventAt ?? entry.sourceTime) ==
-                  (proposal['event_at'] ?? proposal['source_time'])),
-    )) {
-      return;
-    }
     final previous = _document.entries
         .where((entry) => entry.id == target)
         .firstOrNull;
     if (action == 'update' && previous == null) throw StateError('目标记忆已不存在');
+    final sameCategory = previous?.category == category ? previous : null;
+    final subject =
+        _normalizeOptionalString(proposal['subject']) ?? sameCategory?.subject;
+    final scope =
+        _normalizeOptionalString(proposal['scope']) ?? sameCategory?.scope;
+    final aliases = _mergeAliases(sameCategory?.aliases, proposal['aliases']);
+    final topic = proposal['topic'] ?? sameCategory?.topic;
+    final eventAt = category == 'episode'
+        ? (proposal['event_at'] ?? sameCategory?.eventAt)
+        : null;
+    final procedureKey = category == 'procedure'
+        ? (_normalizeOptionalString(proposal['procedure_key']) ??
+              sameCategory?.procedureKey)
+        : null;
+    final procedureDomain = category == 'procedure'
+        ? (proposal['procedure_domain'] ?? sameCategory?.procedureDomain)
+        : null;
+    final rawFactKey = proposal['fact_key'] ?? sameCategory?.factKey;
+    final factKey =
+        category == 'procedure' ||
+            category == 'episode' ||
+            (category != 'profile' && subject == null)
+        ? null
+        : rawFactKey;
+    if (action == 'add' &&
+        _document.entries.any(
+          (entry) =>
+              entry.text == text &&
+              entry.category == category &&
+              entry.subject == subject &&
+              entry.procedureKey == procedureKey &&
+              (entry.category != 'episode' ||
+                  (entry.eventAt ?? entry.sourceTime) ==
+                      (eventAt ?? proposal['source_time'])),
+        )) {
+      return;
+    }
+    if (action == 'update' &&
+        previous != null &&
+        previous.text == text &&
+        previous.category == category &&
+        previous.subject == subject &&
+        previous.scope == scope &&
+        previous.procedureDomain == procedureDomain &&
+        listEquals(previous.aliases, aliases)) {
+      return;
+    }
     final entry = DeviceMemoryEntry.fromMetadata({
       'id': previous?.id ?? proposal['id'],
-      'category': proposal['category'],
+      'category': category,
       'updated_at': DateTime.now().toUtc().toIso8601String(),
       'version': (previous?.version ?? 0) + 1,
       'source_id': proposal['source_id'],
       'source_text': proposal['source_text'],
       'thread_id': proposal['thread_id'],
       'source_time': proposal['source_time'],
-      'fact_key': proposal['fact_key'] ?? previous?.factKey,
-      'subject': proposal['subject'] ?? previous?.subject,
-      'topic': proposal['topic'] ?? previous?.topic,
-      'event_at': proposal['event_at'] ?? previous?.eventAt,
-      'procedure_key': proposal['procedure_key'] ?? previous?.procedureKey,
+      'fact_key': ?factKey,
+      'subject': ?subject,
+      'scope': ?scope,
+      if (aliases.isNotEmpty) 'aliases': aliases,
+      'topic': ?topic,
+      'event_at': ?eventAt,
+      'procedure_key': ?procedureKey,
+      'procedure_domain': ?procedureDomain,
     }, text);
     if (entry.factIdentity != null &&
         _document.entries.any(
@@ -564,6 +858,13 @@ class LocalMemoryStore extends ChangeNotifier {
               item.id != entry.id && item.factIdentity == entry.factIdentity,
         )) {
       throw StateError('同一事实已保存，请在记忆详情里更新');
+    }
+    if (entry.procedureKey != null &&
+        _document.entries.any(
+          (item) =>
+              item.id != entry.id && item.procedureKey == entry.procedureKey,
+        )) {
+      throw StateError('同一常用流程已保存，请在记忆详情里更新');
     }
     _document.entries.removeWhere((item) => item.id == entry.id);
     _document.entries.add(entry);
