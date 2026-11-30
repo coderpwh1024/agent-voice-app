@@ -210,7 +210,20 @@ void main() {
           scrollable: scroller,
         );
         expect(find.text('已采用 12 号图片并结束该次编辑。'), findsOneWidget);
-        await screenshot('episode');
+        await tester.scrollUntilVisible(
+          find.text('查看来源'),
+          200,
+          scrollable: scroller,
+        );
+        await tester.ensureVisible(find.text('查看来源'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('查看来源'));
+        await tester.pumpAndSettle();
+        expect(find.text('记录来源'), findsOneWidget);
+        expect(find.text('由互动记录自动生成'), findsOneWidget);
+        expect(find.textContaining('来源时间：'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await screenshot('episode-source');
         await tester.scrollUntilVisible(
           find.text(imageReviewFirstText),
           200,
@@ -334,4 +347,221 @@ void main() {
     expect(store.entries.any((entry) => entry.text == '生成视频前先确认画幅。'), isTrue);
     expect(tester.takeException(), isNull);
   });
+
+  for (final dark in [false, true]) {
+    testWidgets(
+      'source disclosure expands without PageStorage crash and filters work dark=$dark',
+      (tester) async {
+        final folder = (await tester.runAsync(
+          () => Directory.systemTemp.createTemp('local-memory-source-ui-'),
+        ))!;
+        final now = DateTime.now().toUtc().toIso8601String();
+        final entryId = newEventId();
+        final episodeId = newEventId();
+        final proposalId = newEventId();
+        final doc = DeviceMemoryDocument(
+          revision: 4,
+          entries: [
+            DeviceMemoryEntry(
+              id: entryId,
+              text: '平时喝美式不加糖，喜欢清晨散步。',
+              category: 'profile',
+              updatedAt: now,
+              sourceId: newEventId(),
+              sourceText: '记住一下，我平时喝美式都不加糖，而且周末习惯早起去公园散步。',
+              threadId: 'thread-2026-1130-editorial-001',
+              sourceTime: now,
+              subject: '饮品习惯',
+              version: 2,
+            ),
+            DeviceMemoryEntry(
+              id: episodeId,
+              text: '已采用 18 号图片并结束该次编辑。',
+              category: 'episode',
+              updatedAt: now,
+              eventAt: now,
+              sourceId: newEventId(),
+              threadId: 'thread-2026-1130-image-018',
+              sourceTime: now,
+            ),
+          ],
+          pending: [
+            {
+              'id': proposalId,
+              'action': 'update',
+              'category': 'profile',
+              'target_id': entryId,
+              'text': '平时喝冰美式不加糖，周末习惯早起散步。',
+              'source_text': '其实夏天我都喝冰美式，一样不加糖。',
+              'thread_id': 'thread-2026-1130-editorial-002',
+              'source_time': now,
+            },
+          ],
+        );
+        await tester.runAsync(() async {
+          await File('${folder.path}/MEMORY.md').writeAsString(doc.encode());
+        });
+        final store = LocalMemoryStore(directory: () async => folder);
+        await tester.runAsync(store.load);
+        addTearDown(() async {
+          store.dispose();
+          await folder.delete(recursive: true);
+        });
+        tester.view.physicalSize = const Size(780, 1688);
+        tester.view.devicePixelRatio = 2;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final capture = GlobalKey();
+        Future<void> screenshot(String state) => tester.runAsync(() async {
+          final image =
+              await (capture.currentContext!.findRenderObject()
+                      as RenderRepaintBoundary)
+                  .toImage(pixelRatio: 2);
+          final png = await image.toByteData(format: ui.ImageByteFormat.png);
+          await Directory('build/local-memory-qa').create(recursive: true);
+          await File(
+            'build/local-memory-qa/phone-${dark ? 'dark' : 'light'}-$state.png',
+          ).writeAsBytes(png!.buffer.asUint8List());
+          image.dispose();
+        });
+
+        final theme = AppTheme.build(dark ? Brightness.dark : Brightness.light);
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: capture,
+            child: MaterialApp(
+              debugShowCheckedModeBanner: false,
+              theme: theme.copyWith(
+                appBarTheme: theme.appBarTheme.copyWith(
+                  titleTextStyle: theme.appBarTheme.titleTextStyle!.copyWith(
+                    fontFamily: 'Roboto',
+                  ),
+                ),
+                filledButtonTheme: FilledButtonThemeData(
+                  style: theme.filledButtonTheme.style!.copyWith(
+                    textStyle: WidgetStatePropertyAll(
+                      theme.filledButtonTheme.style!.textStyle!
+                          .resolve({})!
+                          .copyWith(fontFamily: 'Roboto'),
+                    ),
+                  ),
+                ),
+              ),
+              home: LocalMemoriesPage(
+                config: const AppConfig(
+                  baseUrl: 'http://localhost',
+                  accessToken: 'test',
+                  userId: '42',
+                ),
+                store: store,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        await screenshot('top');
+
+        final scroller = find
+            .descendant(
+              of: find.byType(LocalMemoriesPage),
+              matching: find.byType(Scrollable),
+            )
+            .first;
+
+        // Open settings panel and verify cleanly expandable
+        await tester.tap(find.text('记忆设置'));
+        await tester.pumpAndSettle();
+        expect(find.text('自动整理新记忆'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await screenshot('settings-open');
+        await tester.tap(find.text('记忆设置'));
+        await tester.pumpAndSettle();
+
+        // Scroll to the semantic entry with full verbatim source & expand it
+        final semanticCard = find.byKey(ValueKey(entryId));
+        final semanticSourceBtn = find.descendant(
+          of: semanticCard,
+          matching: find.text('查看来源'),
+        );
+        await tester.scrollUntilVisible(
+          semanticSourceBtn,
+          200,
+          scrollable: scroller,
+        );
+        await tester.ensureVisible(semanticSourceBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(semanticSourceBtn);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.text('原话摘录'), findsWidgets);
+        expect(find.text('记住一下，我平时喝美式都不加糖，而且周末习惯早起去公园散步。'), findsOneWidget);
+        expect(
+          find.textContaining('thread-2026-1130-editorial-001'),
+          findsOneWidget,
+        );
+        for (final tooltip in ['复制来源原话', '复制对话编号']) {
+          final size = tester.getSize(find.byTooltip(tooltip));
+          expect(size.width, greaterThanOrEqualTo(48));
+          expect(size.height, greaterThanOrEqualTo(48));
+        }
+        await screenshot('source-expanded');
+
+        // Scroll to the episodic entry without verbatim quote & expand it
+        final episodeCard = find.byKey(ValueKey(episodeId));
+        final episodeSourceBtn = find.descendant(
+          of: episodeCard,
+          matching: find.text('查看来源'),
+        );
+        await tester.scrollUntilVisible(
+          episodeSourceBtn,
+          200,
+          scrollable: scroller,
+        );
+        await tester.ensureVisible(episodeSourceBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(episodeSourceBtn);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.text('记录来源'), findsOneWidget);
+        expect(find.text('由互动记录自动生成'), findsOneWidget);
+        await screenshot('episode-source-expanded');
+
+        // Test review confirmation dialog with structured source panel
+        tester.state<ScrollableState>(scroller).position.jumpTo(0);
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          find.text('查看并确认'),
+          150,
+          scrollable: scroller,
+        );
+        await tester.ensureVisible(find.text('查看并确认'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('查看并确认'));
+        await tester.pumpAndSettle();
+        expect(find.text('当前记忆'), findsOneWidget);
+        expect(find.text('更新为'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await screenshot('review-dialog');
+        await tester.tap(find.text('取消'));
+        await tester.pumpAndSettle();
+
+        // Test layer and sub-category filter chips
+        await tester.scrollUntilVisible(
+          find.text('全部记忆'),
+          150,
+          scrollable: scroller,
+        );
+        await tester.tap(find.text('语义记忆').first);
+        await tester.pumpAndSettle();
+        expect(find.text('全部语义'), findsOneWidget);
+        expect(find.text('关于你'), findsWidgets);
+        expect(find.text('已采用 18 号图片并结束该次编辑。'), findsNothing);
+        await tester.tap(find.text('全部记忆'));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 }

@@ -14,12 +14,23 @@ import 'memory_widgets.dart';
 
 const _layers = [
   (
+    eyebrow: 'SEMANTIC',
     title: '语义记忆',
     description: '核心画像、人物与项目事实',
     categories: ['profile', 'person', 'project'],
   ),
-  (title: '情景记忆', description: '过去发生的事', categories: ['episode']),
-  (title: '程序记忆', description: '可反复使用的流程', categories: ['procedure']),
+  (
+    eyebrow: 'EPISODIC',
+    title: '情景记忆',
+    description: '过去发生的事',
+    categories: ['episode'],
+  ),
+  (
+    eyebrow: 'PROCEDURAL',
+    title: '程序记忆',
+    description: '可反复使用的流程',
+    categories: ['procedure'],
+  ),
 ];
 
 class LocalMemoriesPage extends StatefulWidget {
@@ -41,7 +52,9 @@ class LocalMemoriesPage extends StatefulWidget {
 class _LocalMemoriesPageState extends State<LocalMemoriesPage> {
   late final LocalMemoryStore _store;
   late final AgentApiClient _api;
-  bool _loading = false, _busy = false;
+  final TextEditingController _searchController = TextEditingController();
+  final Set<String> _expandedSources = <String>{};
+  bool _loading = false, _busy = false, _settingsExpanded = false;
   String? _error;
   String _query = '', _category = 'all';
 
@@ -55,7 +68,10 @@ class _LocalMemoriesPageState extends State<LocalMemoriesPage> {
   }
 
   void _changed() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    final activeIds = _store.entries.map((entry) => entry.id).toSet();
+    _expandedSources.removeWhere((id) => !activeIds.contains(id));
+    setState(() {});
   }
 
   Future<void> _load() async {
@@ -76,6 +92,7 @@ class _LocalMemoriesPageState extends State<LocalMemoriesPage> {
   @override
   void dispose() {
     _store.removeListener(_changed);
+    _searchController.dispose();
     if (widget.api == null) _api.close();
     super.dispose();
   }
@@ -320,18 +337,113 @@ class _LocalMemoriesPageState extends State<LocalMemoriesPage> {
       'update' => '修改记忆',
       _ => '保存记忆',
     };
-    final accepted = await _confirm(
-      label,
-      [
-        if (target != null) '当前：${target.text}',
-        if (action == 'clear') '将清空当前全部 ${_store.entries.length} 条本机记忆。',
-        if ((proposal['text'] as String? ?? '').isNotEmpty)
-          '内容：${proposal['text']}',
-        '来源：${proposal['source_text']}',
-        if (action == 'delete' || action == 'clear') '历史对话会保留。',
-      ].join('\n\n'),
-      destructive: action == 'delete' || action == 'clear',
-    );
+    final destructive = action == 'delete' || action == 'clear';
+    final proposedText = (proposal['text'] as String? ?? '').trim();
+    final sourceText = proposal['source_text'] as String?;
+    final threadId = proposal['thread_id'] as String?;
+    final sourceTime = proposal['source_time'] as String?;
+
+    final accepted =
+        await showDialog<bool>(
+          context: context,
+          builder: (context) {
+            final palette = AppPalette(context);
+            final labelStyle = TextStyle(
+              color: palette.muted,
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+              height: 1.4,
+            );
+            return AlertDialog(
+              title: Text(label),
+              scrollable: true,
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (target != null) ...[
+                    Text('当前记忆', style: labelStyle),
+                    const SizedBox(height: 6),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: palette.background,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: palette.border),
+                      ),
+                      child: Text(
+                        target.text,
+                        style: TextStyle(
+                          color: palette.muted,
+                          fontSize: 14,
+                          height: 1.6,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                  ],
+                  if (action == 'clear') ...[
+                    Text(
+                      '将清空当前全部 ${_store.entries.length} 条本机记忆。',
+                      style: TextStyle(
+                        color: palette.ink,
+                        fontSize: 14,
+                        height: 1.6,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                  ],
+                  if (proposedText.isNotEmpty) ...[
+                    Text(target != null ? '更新为' : '拟保存内容', style: labelStyle),
+                    const SizedBox(height: 6),
+                    Text(
+                      proposedText,
+                      style: TextStyle(
+                        color: palette.ink,
+                        fontSize: 15,
+                        height: 1.65,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                  ],
+                  if (sourceText != null ||
+                      threadId != null ||
+                      sourceTime != null)
+                    MemorySourcePanel(
+                      sourceText: sourceText,
+                      threadId: threadId,
+                      sourceTime: sourceTime,
+                      compact: true,
+                    ),
+                  if (destructive) ...[
+                    const SizedBox(height: 12),
+                    Text('历史对话会保留。', style: labelStyle),
+                  ],
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  child: const Text('取消'),
+                ),
+                FilledButton(
+                  style: destructive
+                      ? FilledButton.styleFrom(
+                          backgroundColor: Theme.of(context).colorScheme.error,
+                          foregroundColor: Theme.of(context)
+                              .colorScheme
+                              .onError,
+                        )
+                      : null,
+                  onPressed: () => Navigator.pop(context, true),
+                  child: const Text('确认'),
+                ),
+              ],
+            );
+          },
+        ) ??
+        false;
     if (accepted && mounted) {
       await _run(() => _store.review(proposal['id'] as String, true));
     }
@@ -346,6 +458,22 @@ class _LocalMemoriesPageState extends State<LocalMemoriesPage> {
         mounted) {
       await _run(() => _store.delete(entry));
     }
+  }
+
+  void _toggleSource(String entryId) {
+    setState(() {
+      if (!_expandedSources.add(entryId)) {
+        _expandedSources.remove(entryId);
+      }
+    });
+  }
+
+  void _clearFilters() {
+    _searchController.clear();
+    setState(() {
+      _query = '';
+      _category = 'all';
+    });
   }
 
   @override
@@ -375,6 +503,10 @@ class _LocalMemoriesPageState extends State<LocalMemoriesPage> {
           ),
     ];
     final hasMatches = groups.any((group) => group.items.isNotEmpty);
+    final showSemanticSubFilters =
+        _category == '语义记忆' ||
+        const ['profile', 'person', 'project'].contains(_category);
+    final isFiltered = _category != 'all' || _query.isNotEmpty;
 
     return Scaffold(
       appBar: AppBar(
@@ -427,83 +559,95 @@ class _LocalMemoriesPageState extends State<LocalMemoriesPage> {
               sliver: SliverList.list(
                 children: [
                   const EditorialHeading(
-                    eyebrow: '',
+                    eyebrow: 'ON-DEVICE MEMORY',
                     title: '留在身边',
                     subtitle: '事实、经历与常用流程，保存在这部手机。',
                   ),
                   if (_store.isLoaded) ...[
-                    const SizedBox(height: 12),
-                    Text('${_store.entries.length} 条已保存记忆', style: muted),
+                    const SizedBox(height: 16),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        MemoryBadge(
+                          label: '${_store.entries.length} 条已保存记忆',
+                          leadingDot: true,
+                        ),
+                        if (_store.pending.isNotEmpty)
+                          MemoryBadge(label: '${_store.pending.length} 项待确认'),
+                        MemoryBadge(
+                          label: _store.useMemory ? '回答时已启用' : '回答时已暂停',
+                          subtle: true,
+                        ),
+                      ],
+                    ),
                   ],
+                  const SizedBox(height: 22),
+                  Divider(color: palette.border, height: 1),
                   const SizedBox(height: 20),
                   if (_loading) const MemoryLoading(),
                   if (_error case final message?) ...[
                     MemoryNotice(message: message, error: true),
                     const SizedBox(height: 12),
                     if (!_store.isLoaded)
-                      OutlinedButton(
-                        onPressed: _load,
-                        child: const Text('重新读取文件'),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: OutlinedButton(
+                          onPressed: _load,
+                          child: const Text('重新读取文件'),
+                        ),
                       ),
+                    const SizedBox(height: 16),
                   ],
                   if (_store.isLoaded) ...[
-                    ExpansionTile(
-                      tilePadding: EdgeInsets.zero,
-                      childrenPadding: const EdgeInsets.only(bottom: 16),
-                      title: const Text('记忆设置'),
-                      children: [
-                        SwitchListTile(
-                          contentPadding: EdgeInsets.zero,
-                          title: const Text('自动整理新记忆'),
-                          subtitle: const Text(
-                            '符合分层条件的记忆会自动写入本机；删除、清空或敏感变更仍会先请你确认。关闭会取消待整理内容和候选，已保存记忆会保留。',
-                          ),
-                          value: _store.automatic,
-                          onChanged: canManage
-                              ? (value) => _run(
-                                  () => _store.configure(automatic: value),
-                                )
-                              : null,
-                        ),
-                        SwitchListTile(
-                          contentPadding: EdgeInsets.zero,
-                          title: const Text('回答时使用长期记忆'),
-                          value: _store.useMemory,
-                          onChanged: canManage
-                              ? (value) => _run(
-                                  () => _store.configure(useMemory: value),
-                                )
-                              : null,
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          '正文保存在手机的 MEMORY.md。对话时自动携带核心画像、常用流程与相关参考；符合分层条件的更新直接落盘，删除或敏感变更会先请你确认。记忆没有云备份，可通过右上角菜单复制 Markdown 备份。',
-                          style: muted,
-                        ),
-                      ],
+                    _MemorySettingsPanel(
+                      expanded: _settingsExpanded,
+                      automatic: _store.automatic,
+                      useMemory: _store.useMemory,
+                      canManage: canManage,
+                      onToggle: () => setState(
+                        () => _settingsExpanded = !_settingsExpanded,
+                      ),
+                      onAutomaticChanged: (value) =>
+                          _run(() => _store.configure(automatic: value)),
+                      onUseMemoryChanged: (value) =>
+                          _run(() => _store.configure(useMemory: value)),
                     ),
-                    const Divider(),
                     if (_store.pending.isNotEmpty ||
                         _store.queued > 0 ||
                         _store.error != null) ...[
-                      const SizedBox(height: 20),
-                      Text(
-                        '待整理',
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        '${_store.pending.length} 项待确认 · ${_store.queued} 项待提炼',
-                        style: muted,
+                      const SizedBox(height: 24),
+                      const EditorialEyebrow('PENDING REVIEW'),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            '待整理',
+                            style: TextStyle(
+                              color: palette.ink,
+                              fontSize: 18,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                          MemoryBadge(
+                            label:
+                                '${_store.pending.length} 项待确认 · ${_store.queued} 项待提炼',
+                            subtle: true,
+                          ),
+                        ],
                       ),
                       if (_store.error case final message?) ...[
-                        const SizedBox(height: 8),
+                        const SizedBox(height: 10),
                         MemoryNotice(message: message, error: true),
                       ],
-                      if (_store.queued > 0 || _store.error != null)
+                      if (_store.queued > 0 || _store.error != null) ...[
+                        const SizedBox(height: 10),
                         Align(
                           alignment: Alignment.centerLeft,
-                          child: TextButton.icon(
+                          child: OutlinedButton.icon(
                             onPressed: canManage
                                 ? () => _run(() async {
                                     final capabilities = await _api
@@ -525,179 +669,201 @@ class _LocalMemoriesPageState extends State<LocalMemoriesPage> {
                             label: const Text('重试整理'),
                           ),
                         ),
+                      ],
                       for (final proposal in _store.pending)
                         Padding(
                           padding: const EdgeInsets.only(top: 12),
-                          child: EditorialPanel(
-                            padding: const EdgeInsets.all(16),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Wrap(
-                                  spacing: 8,
-                                  runSpacing: 2,
-                                  crossAxisAlignment: WrapCrossAlignment.center,
-                                  children: [
-                                    Text(
-                                      switch (proposal['action']) {
-                                        'clear' => '清空全部记忆',
-                                        'delete' => '删除记忆',
-                                        'update' => '修改记忆',
-                                        _ => '新增记忆',
-                                      },
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .titleSmall,
-                                    ),
-                                    if (memoryCategoryLabels[proposal['category']]
-                                        case final categoryLabel?)
-                                      Text(
-                                        categoryLabel,
-                                        style: muted.copyWith(
-                                          color: palette.accentInk,
-                                          fontWeight: FontWeight.w500,
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                                if ((proposal['text'] as String? ?? '')
-                                    .isNotEmpty) ...[
-                                  const SizedBox(height: 8),
-                                  SelectableText(proposal['text'] as String),
-                                ],
-                                const SizedBox(height: 8),
-                                Text(
-                                  '来源：${proposal['source_text']}',
-                                  style: muted,
-                                ),
-                                Wrap(
-                                  spacing: 8,
-                                  children: [
-                                    TextButton(
-                                      onPressed: canManage
-                                          ? () => _review(proposal)
-                                          : null,
-                                      child: const Text('查看并确认'),
-                                    ),
-                                    TextButton(
-                                      onPressed: canManage
-                                          ? () => _run(
-                                              () => _store.review(
-                                                proposal['id'] as String,
-                                                false,
-                                              ),
-                                            )
-                                          : null,
-                                      child: const Text('忽略候选'),
-                                    ),
-                                  ],
-                                ),
-                              ],
+                          child: _PendingProposalCard(
+                            proposal: proposal,
+                            canManage: canManage,
+                            onReview: () => _review(proposal),
+                            onIgnore: () => _run(
+                              () => _store.review(
+                                proposal['id'] as String,
+                                false,
+                              ),
                             ),
                           ),
                         ),
                     ],
                     const SizedBox(height: 20),
                     TextField(
-                      decoration: const InputDecoration(
+                      controller: _searchController,
+                      decoration: InputDecoration(
                         labelText: '搜索记忆',
-                        prefixIcon: Icon(Icons.search_rounded),
+                        fillColor: palette.surface,
+                        prefixIcon: Icon(
+                          Icons.search_rounded,
+                          size: 20,
+                          color: palette.muted,
+                        ),
+                        suffixIcon: _query.isEmpty
+                            ? null
+                            : IconButton(
+                                tooltip: '清空搜索',
+                                onPressed: () {
+                                  _searchController.clear();
+                                  setState(() => _query = '');
+                                },
+                                icon: Icon(
+                                  Icons.close_rounded,
+                                  size: 18,
+                                  color: palette.muted,
+                                ),
+                              ),
                       ),
                       onChanged: (value) =>
                           setState(() => _query = value.trim().toLowerCase()),
                     ),
                     const SizedBox(height: 12),
-                    DropdownButtonFormField<String>(
-                      initialValue: _category,
-                      isExpanded: true,
-                      decoration: const InputDecoration(labelText: '查看分类'),
-                      items: [
-                        const DropdownMenuItem(
-                          value: 'all',
-                          child: Text('全部记忆'),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        MemoryFilterChip(
+                          label: '全部记忆',
+                          selected: _category == 'all',
+                          onTap: () => setState(() => _category = 'all'),
                         ),
-                        for (final layer in _layers) ...[
-                          DropdownMenuItem(
-                            value: layer.title,
-                            child: Text(layer.title),
+                        for (final layer in _layers)
+                          MemoryFilterChip(
+                            label: layer.title,
+                            selected:
+                                _category == layer.title ||
+                                layer.categories.contains(_category),
+                            onTap: () =>
+                                setState(() => _category = layer.title),
                           ),
-                          if (layer.categories.length > 1)
-                            for (final category in layer.categories)
-                              DropdownMenuItem(
-                                value: category,
-                                child: Text(memoryCategoryLabels[category]!),
-                              ),
-                        ],
                       ],
-                      onChanged: (value) => setState(() => _category = value!),
                     ),
-                    if (!hasMatches)
+                    if (showSemanticSubFilters) ...[
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          MemoryFilterChip(
+                            label: '全部语义',
+                            subtle: true,
+                            selected: _category == '语义记忆',
+                            onTap: () => setState(() => _category = '语义记忆'),
+                          ),
+                          for (final subCategory in const [
+                            'profile',
+                            'person',
+                            'project',
+                          ])
+                            MemoryFilterChip(
+                              label: memoryCategoryLabels[subCategory]!,
+                              subtle: true,
+                              selected: _category == subCategory,
+                              onTap: () =>
+                                  setState(() => _category = subCategory),
+                            ),
+                        ],
+                      ),
+                    ],
+                    if (!hasMatches) ...[
                       RecordStatus(
                         icon: Icons.bookmark_border_rounded,
-                        title: _category == 'all' && _query.isEmpty
-                            ? '还没有记忆'
-                            : '没有匹配的记忆',
-                        description: _category == 'all' && _query.isEmpty
+                        title: !isFiltered ? '还没有记忆' : '没有匹配的记忆',
+                        description: !isFiltered
                             ? '可以手动添加，也可以在聊过之后回来看看。'
                             : '试试其他关键词或分类。',
                       ),
+                      if (isFiltered)
+                        Center(
+                          child: OutlinedButton(
+                            onPressed: _clearFilters,
+                            child: const Text('查看全部记忆'),
+                          ),
+                        ),
+                    ],
                   ],
                 ],
               ),
             ),
-            if (_store.isLoaded &&
-                (hasMatches || (_query.isEmpty && _category == 'all')))
+            if (_store.isLoaded && hasMatches)
               for (final group in groups)
-                if (group.items.isNotEmpty ||
-                    (_query.isEmpty && _category == 'all'))
+                if (group.items.isNotEmpty || !isFiltered)
                   SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(24, 24, 24, 0),
+                    padding: const EdgeInsets.fromLTRB(24, 28, 24, 0),
                     sliver: SliverMainAxisGroup(
                       slivers: [
                         SliverToBoxAdapter(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
+                              EditorialEyebrow(group.layer.eyebrow),
+                              const SizedBox(height: 6),
                               Wrap(
-                                spacing: 12,
-                                runSpacing: 4,
+                                spacing: 10,
+                                runSpacing: 6,
                                 crossAxisAlignment: WrapCrossAlignment.center,
                                 children: [
                                   Semantics(
                                     header: true,
                                     child: Text(
                                       group.layer.title,
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .titleMedium,
+                                      style: TextStyle(
+                                        color: palette.ink,
+                                        fontSize: 18,
+                                        fontWeight: FontWeight.w500,
+                                        height: 1.35,
+                                      ),
                                     ),
                                   ),
-                                  Text('${group.items.length} 条', style: muted),
+                                  MemoryBadge(
+                                    label: '${group.items.length} 条',
+                                    subtle: true,
+                                  ),
                                 ],
                               ),
                               const SizedBox(height: 4),
                               Text(group.layer.description, style: muted),
-                              const SizedBox(height: 12),
-                              const Divider(),
+                              const SizedBox(height: 14),
                             ],
                           ),
                         ),
-                        SliverList.builder(
-                          itemCount: group.items.length,
-                          itemBuilder: (context, index) {
-                            final entry = group.items[index];
-                            return _MemoryEntry(
-                              key: ValueKey(entry.id),
-                              entry: entry,
-                              onEdit: canManage ? () => _edit(entry) : null,
-                              onForget: canManage ? () => _forget(entry) : null,
-                            );
-                          },
-                        ),
+                        if (group.items.isEmpty)
+                          SliverToBoxAdapter(
+                            child: Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 14,
+                              ),
+                              decoration: BoxDecoration(
+                                color: palette.background,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: palette.border),
+                              ),
+                              child: Text('这一层还没有记录。', style: muted),
+                            ),
+                          )
+                        else
+                          SliverList.builder(
+                            itemCount: group.items.length,
+                            itemBuilder: (context, index) {
+                              final entry = group.items[index];
+                              return _MemoryEntryCard(
+                                key: ValueKey(entry.id),
+                                entry: entry,
+                                sourceExpanded: _expandedSources.contains(
+                                  entry.id,
+                                ),
+                                onToggleSource: () => _toggleSource(entry.id),
+                                onEdit: canManage ? () => _edit(entry) : null,
+                                onForget: canManage
+                                    ? () => _forget(entry)
+                                    : null,
+                              );
+                            },
+                          ),
                       ],
                     ),
                   ),
-            const SliverToBoxAdapter(child: SizedBox(height: 32)),
+            const SliverToBoxAdapter(child: SizedBox(height: 36)),
           ],
         ),
       ),
@@ -718,99 +884,429 @@ class _LocalMemoriesPageState extends State<LocalMemoriesPage> {
   }
 }
 
-class _MemoryEntry extends StatelessWidget {
-  const _MemoryEntry({
+class _MemorySettingsPanel extends StatelessWidget {
+  const _MemorySettingsPanel({
+    required this.expanded,
+    required this.automatic,
+    required this.useMemory,
+    required this.canManage,
+    required this.onToggle,
+    required this.onAutomaticChanged,
+    required this.onUseMemoryChanged,
+  });
+
+  final bool expanded;
+  final bool automatic;
+  final bool useMemory;
+  final bool canManage;
+  final VoidCallback onToggle;
+  final ValueChanged<bool> onAutomaticChanged;
+  final ValueChanged<bool> onUseMemoryChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette(context);
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final duration = reduceMotion
+        ? Duration.zero
+        : const Duration(milliseconds: 200);
+    final statusSummary =
+        '${automatic ? '自动整理已开' : '自动整理已关'} · ${useMemory ? '回答时使用' : '回答时暂停'}';
+
+    return EditorialPanel(
+      padding: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Semantics(
+            button: true,
+            toggled: expanded,
+            hint: expanded ? '收起记忆设置' : '展开记忆设置',
+            child: InkWell(
+              onTap: onToggle,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 56),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 12,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.tune_rounded,
+                        size: 19,
+                        color: palette.accentInk,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '记忆设置',
+                              style: TextStyle(
+                                color: palette.ink,
+                                fontSize: 14,
+                                fontWeight: FontWeight.w500,
+                                height: 1.4,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              statusSummary,
+                              style: TextStyle(
+                                color: palette.muted,
+                                fontSize: 12,
+                                height: 1.45,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      AnimatedRotation(
+                        turns: expanded ? 0.5 : 0,
+                        duration: duration,
+                        curve: Curves.easeOutCubic,
+                        child: Icon(
+                          Icons.keyboard_arrow_down_rounded,
+                          size: 20,
+                          color: palette.muted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          AnimatedSize(
+            duration: duration,
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: expanded
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Divider(color: palette.border, height: 1),
+                      SwitchListTile(
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 4,
+                        ),
+                        title: const Text('自动整理新记忆'),
+                        subtitle: Text(
+                          '符合分层条件的记忆会自动写入本机；删除、清空或敏感变更仍会先请你确认。关闭会取消待整理内容和候选，已保存记忆会保留。',
+                          style: TextStyle(
+                            color: palette.muted,
+                            fontSize: 12,
+                            height: 1.6,
+                          ),
+                        ),
+                        value: automatic,
+                        onChanged: canManage ? onAutomaticChanged : null,
+                      ),
+                      Divider(
+                        color: palette.border,
+                        height: 1,
+                        indent: 16,
+                        endIndent: 16,
+                      ),
+                      SwitchListTile(
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 4,
+                        ),
+                        title: const Text('回答时使用长期记忆'),
+                        value: useMemory,
+                        onChanged: canManage ? onUseMemoryChanged : null,
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                        child: Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: palette.background,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: palette.border),
+                          ),
+                          child: Text(
+                            '正文保存在手机的 MEMORY.md。对话时自动携带核心画像、常用流程与相关参考；符合分层条件的更新直接落盘，删除或敏感变更会先请你确认。记忆没有云备份，可通过右上角菜单复制 Markdown 备份。',
+                            style: TextStyle(
+                              color: palette.muted,
+                              fontSize: 12,
+                              height: 1.65,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  )
+                : const SizedBox.shrink(),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PendingProposalCard extends StatelessWidget {
+  const _PendingProposalCard({
+    required this.proposal,
+    required this.canManage,
+    required this.onReview,
+    required this.onIgnore,
+  });
+
+  final Map<String, dynamic> proposal;
+  final bool canManage;
+  final VoidCallback onReview;
+  final VoidCallback onIgnore;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette(context);
+    final action = proposal['action'] as String?;
+    final destructive = action == 'delete' || action == 'clear';
+    final actionLabel = switch (action) {
+      'clear' => '清空全部记忆',
+      'delete' => '删除记忆',
+      'update' => '修改记忆',
+      _ => '新增记忆',
+    };
+    final categoryLabel = memoryCategoryLabels[proposal['category']];
+    final text = (proposal['text'] as String? ?? '').trim();
+    final sourceText = proposal['source_text'] as String?;
+    final threadId = proposal['thread_id'] as String?;
+    final sourceTime = proposal['source_time'] as String?;
+
+    return EditorialPanel(
+      padding: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    MemoryBadge(
+                      label: actionLabel,
+                      destructive: destructive,
+                      leadingDot: !destructive,
+                    ),
+                    if (categoryLabel != null)
+                      MemoryBadge(label: categoryLabel, subtle: true),
+                  ],
+                ),
+                if (text.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  SelectableText(
+                    text,
+                    style: TextStyle(
+                      color: palette.ink,
+                      fontSize: 15,
+                      height: 1.65,
+                    ),
+                  ),
+                ],
+                if (sourceText != null ||
+                    threadId != null ||
+                    sourceTime != null) ...[
+                  const SizedBox(height: 12),
+                  MemorySourcePanel(
+                    sourceText: sourceText,
+                    threadId: threadId,
+                    sourceTime: sourceTime,
+                    compact: true,
+                  ),
+                ],
+              ],
+            ),
+          ),
+          Divider(color: palette.border, height: 1),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                OutlinedButton(
+                  onPressed: canManage ? onReview : null,
+                  child: const Text('查看并确认'),
+                ),
+                TextButton(
+                  onPressed: canManage ? onIgnore : null,
+                  child: const Text('忽略候选'),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MemoryEntryCard extends StatelessWidget {
+  const _MemoryEntryCard({
     super.key,
     required this.entry,
+    required this.sourceExpanded,
+    required this.onToggleSource,
     required this.onEdit,
     required this.onForget,
   });
 
   final DeviceMemoryEntry entry;
+  final bool sourceExpanded;
+  final VoidCallback onToggleSource;
   final VoidCallback? onEdit;
   final VoidCallback? onForget;
 
   @override
   Widget build(BuildContext context) {
     final palette = AppPalette(context);
-    final metadata = TextStyle(color: palette.muted, fontSize: 12, height: 1.6);
+    final metadata = TextStyle(
+      color: palette.muted,
+      fontSize: 12,
+      height: 1.55,
+    );
     final domainLabel = entry.category == 'procedure'
         ? procedureDomainLabels[entry.procedureDomain]
         : null;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const SizedBox(height: 16),
-        Wrap(
-          spacing: 6,
-          runSpacing: 2,
-          crossAxisAlignment: WrapCrossAlignment.center,
+    final hasSource =
+        entry.sourceText != null ||
+        entry.threadId != null ||
+        entry.sourceTime != null;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: EditorialPanel(
+        padding: EdgeInsets.zero,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              memoryCategoryLabels[entry.category]!,
-              style: metadata.copyWith(
-                color: palette.accentInk,
-                fontWeight: FontWeight.w600,
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      MemoryBadge(
+                        label: memoryCategoryLabels[entry.category]!,
+                        leadingDot: true,
+                      ),
+                      if (domainLabel != null)
+                        Text('· $domainLabel', style: metadata),
+                      if (entry.subject case final subject?)
+                        Text('· $subject', style: metadata),
+                      if (entry.scope case final scope?)
+                        Text('· $scope', style: metadata),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  SelectableText(
+                    entry.text,
+                    style: TextStyle(
+                      color: palette.ink,
+                      fontSize: 16,
+                      height: 1.65,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  if (entry.eventAt case final occurredAt?) ...[
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(top: 3),
+                          child: Icon(
+                            Icons.event_outlined,
+                            size: 14,
+                            color: palette.muted,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            '发生于 ${memoryDateLabel(occurredAt)}',
+                            style: metadata,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                  ],
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(top: 3),
+                        child: Icon(
+                          Icons.history_rounded,
+                          size: 14,
+                          color: palette.muted,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          '更新于 ${memoryDateLabel(entry.updatedAt)} · 第 ${entry.version} 版',
+                          style: metadata,
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (hasSource) ...[
+                    const SizedBox(height: 14),
+                    MemorySourceDisclosure(
+                      expanded: sourceExpanded,
+                      onToggle: onToggleSource,
+                      sourceText: entry.sourceText,
+                      threadId: entry.threadId,
+                      sourceTime: entry.sourceTime,
+                    ),
+                  ],
+                ],
               ),
             ),
-            if (domainLabel != null) Text('· $domainLabel', style: metadata),
-            if (entry.subject case final subject?)
-              Text('· $subject', style: metadata),
-            if (entry.scope case final scope?)
-              Text('· $scope', style: metadata),
-          ],
-        ),
-        const SizedBox(height: 6),
-        SelectableText(
-          entry.text,
-          style: const TextStyle(fontSize: 16, height: 1.65),
-        ),
-        const SizedBox(height: 8),
-        if (entry.eventAt case final occurredAt?)
-          Text('发生于 ${memoryDateLabel(occurredAt)}', style: metadata),
-        Text(
-          '更新于 ${memoryDateLabel(entry.updatedAt)} · 第 ${entry.version} 版',
-          style: metadata,
-        ),
-        if (entry.sourceText != null ||
-            entry.threadId != null ||
-            entry.sourceTime != null)
-          ExpansionTile(
-            key: PageStorageKey('source-${entry.id}'),
-            tilePadding: EdgeInsets.zero,
-            childrenPadding: const EdgeInsets.only(bottom: 8),
-            expandedCrossAxisAlignment: CrossAxisAlignment.start,
-            expandedAlignment: Alignment.centerLeft,
-            title: const Text('查看来源'),
-            children: [
-              if (entry.sourceText case final source?) SelectableText(source),
-              if (entry.threadId case final thread?)
-                SelectableText('来源对话：$thread', style: metadata),
-              if (entry.sourceTime case final time?)
-                Text('来源时间：${memoryDateLabel(time)}', style: metadata),
-            ],
-          ),
-        Wrap(
-          spacing: 8,
-          children: [
-            TextButton.icon(
-              onPressed: onEdit,
-              icon: const Icon(Icons.edit_outlined, size: 18),
-              label: const Text('编辑'),
-            ),
-            TextButton.icon(
-              onPressed: onForget,
-              style: TextButton.styleFrom(
-                foregroundColor: Theme.of(context).colorScheme.error,
+            Divider(color: palette.border, height: 1),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              child: Wrap(
+                spacing: 4,
+                children: [
+                  TextButton.icon(
+                    onPressed: onEdit,
+                    icon: const Icon(Icons.edit_outlined, size: 17),
+                    label: const Text('编辑'),
+                  ),
+                  TextButton.icon(
+                    onPressed: onForget,
+                    style: TextButton.styleFrom(
+                      foregroundColor: Theme.of(context).colorScheme.error,
+                    ),
+                    icon: const Icon(Icons.delete_outline_rounded, size: 17),
+                    label: const Text('忘记'),
+                  ),
+                ],
               ),
-              icon: const Icon(Icons.delete_outline_rounded, size: 18),
-              label: const Text('忘记'),
             ),
           ],
         ),
-        const SizedBox(height: 8),
-        const Divider(),
-      ],
+      ),
     );
   }
 }
