@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 
 import '../../core/api/file_api.dart';
 import '../../core/config/app_config.dart';
@@ -185,6 +186,7 @@ class _ImageStudioPageState extends State<ImageStudioPage>
                 onRefresh: _load,
                 child: CustomScrollView(
                   key: const PageStorageKey('image-studio-works'),
+                  scrollCacheExtent: const ScrollCacheExtent.pixels(480),
                   physics: const AlwaysScrollableScrollPhysics(),
                   slivers: [
                     SliverPadding(
@@ -215,10 +217,16 @@ class _ImageStudioPageState extends State<ImageStudioPage>
                       ),
                     ),
                     if (_loading && !_loaded)
-                      const SliverPadding(
-                        padding: EdgeInsets.symmetric(horizontal: 24),
+                      SliverPadding(
+                        padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
                         sliver: SliverToBoxAdapter(
-                          child: LinearProgressIndicator(minHeight: 2),
+                          child: Column(
+                            children: [
+                              const LinearProgressIndicator(minHeight: 2),
+                              const SizedBox(height: 16),
+                              _GallerySkeletonGrid(columns: columns),
+                            ],
+                          ),
                         ),
                       ),
                     if (error != null && !_pageError)
@@ -318,6 +326,75 @@ class _ImageStudioPageState extends State<ImageStudioPage>
         ],
       ),
       onTap: () => _open(task),
+    );
+  }
+}
+
+class _GallerySkeletonGrid extends StatelessWidget {
+  const _GallerySkeletonGrid({required this.columns});
+
+  final int columns;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette(context);
+    const rows = 2;
+    Widget tile() => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        AspectRatio(
+          aspectRatio: 1,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: palette.blush,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: palette.border),
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        FractionallySizedBox(
+          widthFactor: 0.72,
+          child: Container(
+            height: 13,
+            decoration: BoxDecoration(
+              color: palette.blush,
+              borderRadius: BorderRadius.circular(4),
+            ),
+          ),
+        ),
+        const SizedBox(height: 6),
+        FractionallySizedBox(
+          widthFactor: 0.45,
+          child: Container(
+            height: 11,
+            decoration: BoxDecoration(
+              color: palette.blush,
+              borderRadius: BorderRadius.circular(4),
+            ),
+          ),
+        ),
+      ],
+    );
+    return ExcludeSemantics(
+      child: Column(
+        children: [
+          for (var row = 0; row < rows; row++)
+            Padding(
+              padding: EdgeInsets.only(bottom: row + 1 < rows ? 24 : 0),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: tile()),
+                  if (columns == 2) ...[
+                    const SizedBox(width: 12),
+                    Expanded(child: tile()),
+                  ],
+                ],
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

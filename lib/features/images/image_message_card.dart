@@ -115,6 +115,9 @@ class ImageMessageCard extends StatelessWidget {
                   child: ImagePreview(
                     uri: uri,
                     label: image.displayTitle,
+                    variant: compact
+                        ? ImageDisplayVariant.thumbnail
+                        : ImageDisplayVariant.detail,
                     fit: compact ? BoxFit.cover : BoxFit.contain,
                     showFeedback: !compact,
                   ),

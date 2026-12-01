@@ -710,4 +710,36 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'renders cloudMemorySummary when cloud layered memory is enabled',
+    (tester) async {
+      final controller = _CloudMemoryPreviewController()..entries.clear();
+      await mountChat(tester, controller);
+      expect(find.text('云端五层记忆已启用'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+}
+
+class _CloudMemoryPreviewController extends ChatPreviewController {
+  @override
+  VoiceCapabilities get capabilities => VoiceCapabilities.fromJson({
+    'enabled': true,
+    'protocol_version': 1,
+    'input_modes': ['conversation', 'text', 'transcription'],
+    'voices': ['Cherry'],
+    'layered_memory': {
+      'enabled': true,
+      'archive_recall': true,
+      'reflection': true,
+    },
+    'agents': [
+      {
+        'id': 'voice-chat',
+        'speech_mode': 'streaming',
+        'cancel_execution': true,
+      },
+    ],
+  });
 }

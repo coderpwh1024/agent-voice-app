@@ -5,8 +5,9 @@ import 'dart:typed_data';
 
 import '../config/app_config.dart';
 import 'api_models.dart';
-import 'execution_models.dart';
 import 'chat_record_models.dart';
+import 'execution_models.dart';
+import 'layered_memory_models.dart';
 
 class ApiException implements Exception {
   const ApiException(this.statusCode, this.message);
@@ -240,14 +241,137 @@ class AgentApiClient {
     await _request('DELETE', '/voice/sessions/$sessionId');
   }
 
-  Future<Map<String, dynamic>> extractLocalMemories(Map<String, Object?> body) {
-    if (config.userId.trim().isEmpty) throw const ApiException(401, '请先登录');
+  Map<String, String>? _layeredMemoryQuery([Map<String, String>? extra]) {
+    final userId = config.userId.trim();
+    final params = <String, String>{
+      if (userId.isNotEmpty) 'user_id': userId,
+      ...?extra,
+    };
+    return params.isEmpty ? null : params;
+  }
+
+  String _requireLayeredMemoryId(String id) {
+    final normalized = id.trim();
+    if (normalized.isEmpty) {
+      throw const ApiException(422, '记忆编号不能为空');
+    }
+    return Uri.encodeComponent(normalized);
+  }
+
+  Future<LayeredMemorySummary> layeredMemorySummary() async {
+    final json = await _request(
+      'GET',
+      '/layered-memories/summary',
+      query: _layeredMemoryQuery(),
+    ).timeout(const Duration(seconds: 20));
+    return LayeredMemorySummary.fromJson(json);
+  }
+
+  Future<LayeredMemoryListResult> listLayeredMemories({
+    String? layer,
+    String? category,
+    String? scope,
+    String? query,
+    bool? enabled,
+    bool includeInactive = false,
+    int limit = 100,
+  }) async {
+    final params = <String, String>{
+      if (layer != null && layer.trim().isNotEmpty) 'layer': layer.trim(),
+      if (category != null && category.trim().isNotEmpty)
+        'category': category.trim(),
+      if (scope != null && scope.trim().isNotEmpty) 'scope': scope.trim(),
+      if (query != null && query.trim().isNotEmpty) 'q': query.trim(),
+      if (enabled != null) 'enabled': enabled ? 'true' : 'false',
+      if (includeInactive) 'include_inactive': 'true',
+      'limit': limit.clamp(1, 200).toString(),
+    };
+    final json = await _request(
+      'GET',
+      '/layered-memories',
+      query: _layeredMemoryQuery(params),
+    ).timeout(const Duration(seconds: 20));
+    return LayeredMemoryListResult.fromJson(json);
+  }
+
+  Future<LayeredMemoryItem> getLayeredMemory(String id) async {
+    final encodedId = _requireLayeredMemoryId(id);
+    final json = await _request(
+      'GET',
+      '/layered-memories/$encodedId',
+      query: _layeredMemoryQuery(),
+    ).timeout(const Duration(seconds: 20));
+    return LayeredMemoryItem.fromJson(json);
+  }
+
+  Future<LayeredMemoryItem> createLayeredMemory(
+    LayeredMemoryDraft draft,
+  ) async {
+    final json = await _request(
+      'POST',
+      '/layered-memories',
+      query: _layeredMemoryQuery(),
+      body: draft.toJson(),
+    ).timeout(const Duration(seconds: 20));
+    return LayeredMemoryItem.fromJson(json);
+  }
+
+  Future<LayeredMemoryItem> updateLayeredMemory(
+    String id,
+    LayeredMemoryPatch patch,
+  ) async {
+    final encodedId = _requireLayeredMemoryId(id);
+    final json = await _request(
+      'PATCH',
+      '/layered-memories/$encodedId',
+      query: _layeredMemoryQuery(),
+      body: patch.toJson(),
+    ).timeout(const Duration(seconds: 20));
+    return LayeredMemoryItem.fromJson(json);
+  }
+
+  Future<int> deleteLayeredMemory(String id) async {
+    final encodedId = _requireLayeredMemoryId(id);
+    final json = await _request(
+      'DELETE',
+      '/layered-memories/$encodedId',
+      query: _layeredMemoryQuery(),
+    ).timeout(const Duration(seconds: 20));
+    return (json['deleted_count'] as num?)?.toInt() ?? 0;
+  }
+
+  Future<int> deleteAllLayeredMemories() async {
+    final json = await _request(
+      'DELETE',
+      '/layered-memories',
+      query: _layeredMemoryQuery(),
+    ).timeout(const Duration(seconds: 20));
+    return (json['deleted_count'] as num?)?.toInt() ?? 0;
+  }
+
+  Future<LayeredMemoryLineage> layeredMemoryLineage(String id) async {
+    final encodedId = _requireLayeredMemoryId(id);
+    final json = await _request(
+      'GET',
+      '/layered-memories/$encodedId/lineage',
+      query: _layeredMemoryQuery(),
+    ).timeout(const Duration(seconds: 20));
+    return LayeredMemoryLineage.fromJson(json);
+  }
+
+  Future<Map<String, dynamic>> triggerLayeredMemoryReflection(
+    String threadId,
+  ) async {
+    final normalizedThreadId = threadId.trim();
+    if (normalizedThreadId.isEmpty) {
+      throw const ApiException(422, '对话编号不能为空');
+    }
     return _request(
       'POST',
-      '/local-memories/extract',
-      query: {'user_id': config.userId.trim()},
-      body: body,
-    ).timeout(const Duration(seconds: 30));
+      '/layered-memories/reflect',
+      query: _layeredMemoryQuery(),
+      body: <String, Object?>{'thread_id': normalizedThreadId},
+    ).timeout(const Duration(seconds: 60));
   }
 
   Future<List<ThreadSummary>> threads(String agentId) async {

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:agent_voice_app/core/api/api_client.dart';
 import 'package:agent_voice_app/core/api/file_api.dart';
@@ -16,6 +17,7 @@ import 'package:agent_voice_app/features/images/image_loop_detail_page.dart';
 import 'package:agent_voice_app/features/images/image_studio_page.dart';
 import 'package:agent_voice_app/features/images/image_widgets.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../support/video_image_fixture.dart';
@@ -521,6 +523,147 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'studio renders skeleton while loading and breathing placeholder in light and dark modes',
+    (tester) async {
+      await HttpOverrides.runWithHttpOverrides(() async {
+        const previewDir = String.fromEnvironment('IMAGE_PREVIEW_DIR');
+        final boundaryKey = GlobalKey();
+        Future<void> capture(String name) async {
+          if (previewDir.isEmpty) return;
+          await tester.runAsync(() async {
+            final boundary = tester.renderObject<RenderRepaintBoundary>(
+              find.byKey(boundaryKey),
+            );
+            final image = await boundary.toImage(pixelRatio: 2);
+            final bytes = await image.toByteData(
+              format: ui.ImageByteFormat.png,
+            );
+            await Directory(previewDir).create(recursive: true);
+            await File('$previewDir/$name.png')
+                .writeAsBytes(bytes!.buffer.asUint8List());
+            image.dispose();
+          });
+        }
+
+        final listGate = Completer<void>();
+        final imageGate = (await tester.runAsync(
+          () async => Completer<void>(),
+        ))!;
+        final server = (await tester.runAsync(() async {
+          final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+          server.listen((request) async {
+            if (!imageGate.isCompleted) await imageGate.future;
+            request.response.add(videoTestBmp(width: 240, height: 240));
+            await request.response.close();
+          });
+          return server;
+        }))!;
+        addTearDown(() => server.close(force: true));
+
+        final api = _GatedImageApi(
+          gate: listGate,
+          items: [
+            ImageTask(
+              id: 101,
+              title: '山谷晨雾',
+              status: ImageTaskStatus.succeeded,
+              createdAt: DateTime.utc(2026, 11, 24),
+              imageUri: Uri.http('127.0.0.1:${server.port}', '/tile-1'),
+            ),
+            ImageTask(
+              id: 102,
+              title: '海边微光',
+              status: ImageTaskStatus.succeeded,
+              createdAt: DateTime.utc(2026, 11, 23),
+              imageUri: Uri.http('127.0.0.1:${server.port}', '/tile-2'),
+            ),
+          ],
+        );
+        final files = _Files();
+        addTearDown(api.close);
+        addTearDown(files.close);
+
+        tester.view.physicalSize = const Size(390, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: boundaryKey,
+            child: MaterialApp(
+              theme: AppTheme.build(Brightness.light),
+              home: ImageStudioPage(config: config, api: api, files: files),
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(find.byType(LinearProgressIndicator), findsOneWidget);
+        await capture('studio-skeleton-light');
+
+        await tester.runAsync(() async {
+          listGate.complete();
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 200));
+        });
+        expect(find.text('山谷晨雾'), findsOneWidget);
+        expect(find.byType(CircularProgressIndicator), findsWidgets);
+        await capture('studio-tile-loading-light');
+
+        await tester.runAsync(() async {
+          imageGate.complete();
+          final images = find.byType(Image);
+          await Future.wait([
+            precacheImage(
+              tester.widget<Image>(images.first).image,
+              tester.element(images.first),
+            ),
+            precacheImage(
+              tester.widget<Image>(images.last).image,
+              tester.element(images.last),
+            ),
+          ]).timeout(const Duration(seconds: 5));
+        });
+        await tester.pumpAndSettle();
+        for (final raw in tester.widgetList<RawImage>(find.byType(RawImage))) {
+          expect(raw.image, isNotNull);
+        }
+        await capture('studio-loaded-light');
+
+        tester.view.physicalSize = const Size(320, 700);
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: boundaryKey,
+            child: wrap(
+              ImageStudioPage(config: config, api: api, files: files),
+              textScale: 2,
+              dark: true,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await _waitForImage(tester, find.byType(Image).first);
+        await capture('studio-loaded-dark-320-200pct');
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      }, _RealHttp());
+    },
+  );
+}
+
+class _GatedImageApi extends _ImageApi {
+  _GatedImageApi({required this.gate, required this.items});
+
+  final Completer<void> gate;
+  final List<ImageTask> items;
+
+  @override
+  Future<ImageTaskPage> list({int page = 1}) async {
+    if (!gate.isCompleted) await gate.future;
+    return ImageTaskPage(items, page: page, totalPages: 1);
+  }
 }
 
 class _RealHttp extends HttpOverrides {}

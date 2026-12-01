@@ -537,6 +537,7 @@ class _VersionRow extends StatelessWidget {
                     child: ImagePreview(
                       uri: image.resultUri,
                       label: image.displayTitle,
+                      variant: ImageDisplayVariant.thumbnail,
                     ),
                   ),
                 ),

@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/api/api_client.dart';
 import '../../core/api/api_models.dart';
 import '../../core/config/app_config.dart';
-import '../memories/local_memories_page.dart';
+import '../memories/layered_memories_page.dart';
 import '../videos/video_studio_page.dart';
 import 'chat_record_widgets.dart';
 import 'chat_records_page.dart';
@@ -68,12 +68,14 @@ class PersonalLibraryPage extends StatelessWidget {
             const SizedBox(height: 14),
             _CollectionCard(
               title: '长期记忆',
-              description: '查看事实与偏好、过往事件和常用流程。记忆保存在这部手机。',
+              eyebrow: 'CLOUD MEMORY · L1–L5',
+              description: '查看云端五层长期记忆，涵盖核心画像、人物与项目、情景经历、操作流程与主题摘要。',
+              tag: '云端同步 · 五层分层记忆',
               icon: Icons.bookmark_border_rounded,
               color: palette.blush,
               onTap: () => Navigator.of(context).push<void>(
                 MaterialPageRoute(
-                  builder: (_) => LocalMemoriesPage(config: config),
+                  builder: (_) => LayeredMemoriesPage(config: config, api: api),
                 ),
               ),
             ),

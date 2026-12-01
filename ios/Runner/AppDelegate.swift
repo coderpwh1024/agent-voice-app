@@ -19,7 +19,7 @@ import UIKit
     voiceAudio.register(with: engineBridge.applicationRegistrar.messenger())
     secureSession.register(with: engineBridge.applicationRegistrar.messenger())
     FlutterMethodChannel(
-      name: "agent_voice/local_memory",
+      name: "agent_voice/image_cache",
       binaryMessenger: engineBridge.applicationRegistrar.messenger()
     ).setMethodCallHandler { call, result in
       guard call.method == "directory" else {
@@ -27,20 +27,16 @@ import UIKit
         return
       }
       do {
-        var directory = try FileManager.default.url(
-          for: .applicationSupportDirectory, in: .userDomainMask,
+        let directory = try FileManager.default.url(
+          for: .cachesDirectory, in: .userDomainMask,
           appropriateFor: nil, create: true
-        ).appendingPathComponent("memories", isDirectory: true)
+        ).appendingPathComponent("studio_images", isDirectory: true)
         try FileManager.default.createDirectory(
-          at: directory, withIntermediateDirectories: true,
-          attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
+          at: directory, withIntermediateDirectories: true
         )
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        try directory.setResourceValues(values)
         result(directory.path)
       } catch {
-        result(FlutterError(code: "local_memory", message: "Storage unavailable", details: nil))
+        result(FlutterError(code: "image_cache", message: "Cache unavailable", details: nil))
       }
     }
   }

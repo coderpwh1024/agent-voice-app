@@ -206,51 +206,51 @@ void main() {
     expect(capabilities.defaultVoice, 'Maia');
   });
 
-  test('parses local_memory layered_version v1, v2, v3 and feature flags', () {
-    final v3 = VoiceCapabilities.fromJson({
-      'local_memory': {
+  test('parses layered_memory capability and default five layers', () {
+    final full = VoiceCapabilities.fromJson({
+      'layered_memory': {
         'enabled': true,
-        'version': 1,
-        'layered_version': 3,
-        'core_slots': true,
-        'auto_apply_layered': true,
-        'max_context_chars': 3000,
-        'max_references': 8,
-        'max_core_chars': 1500,
-        'max_procedure_chars': 1500,
+        'archive_recall': true,
+        'reflection': true,
+        'layers': [
+          'core_profile',
+          'semantic_entity',
+          'episodic',
+          'procedural',
+          'digest',
+        ],
       },
     });
-    expect(v3.localMemory, isTrue);
-    expect(v3.localMemoryVersion, 3);
-    expect(v3.localMemoryCoreSlots, isTrue);
-    expect(v3.localMemoryAutoApplyLayered, isTrue);
+    expect(full.layeredMemory.enabled, isTrue);
+    expect(full.layeredMemory.archiveRecall, isTrue);
+    expect(full.layeredMemory.reflection, isTrue);
+    expect(full.layeredMemory.layers, [
+      'core_profile',
+      'semantic_entity',
+      'episodic',
+      'procedural',
+      'digest',
+    ]);
 
-    final v3Defaults = VoiceCapabilities.fromJson({
-      'local_memory': {'enabled': true, 'version': 1, 'layered_version': 3},
-    });
-    expect(v3Defaults.localMemoryVersion, 3);
-    expect(v3Defaults.localMemoryCoreSlots, isTrue);
-    expect(v3Defaults.localMemoryAutoApplyLayered, isTrue);
-
-    final v2Legacy = VoiceCapabilities.fromJson({
-      'local_memory': {'enabled': true, 'version': 1, 'layered_version': 2},
-    });
-    expect(v2Legacy.localMemory, isTrue);
-    expect(v2Legacy.localMemoryVersion, 2);
-    expect(v2Legacy.localMemoryCoreSlots, isFalse);
-    expect(v2Legacy.localMemoryAutoApplyLayered, isFalse);
-
-    final future = VoiceCapabilities.fromJson({
-      'local_memory': {
+    final defaultLayers = VoiceCapabilities.fromJson({
+      'layered_memory': {
         'enabled': true,
-        'version': 1,
-        'layered_version': 5,
-        'core_slots': true,
-        'auto_apply_layered': false,
+        'archive_recall': false,
+        'reflection': true,
       },
     });
-    expect(future.localMemoryVersion, 3);
-    expect(future.localMemoryCoreSlots, isTrue);
-    expect(future.localMemoryAutoApplyLayered, isFalse);
+    expect(defaultLayers.layeredMemory.enabled, isTrue);
+    expect(defaultLayers.layeredMemory.archiveRecall, isFalse);
+    expect(defaultLayers.layeredMemory.reflection, isTrue);
+    expect(
+      defaultLayers.layeredMemory.layers,
+      LayeredMemoryCapability.defaultLayers,
+    );
+
+    final missing = VoiceCapabilities.fromJson({});
+    expect(missing.layeredMemory.enabled, isFalse);
+    expect(missing.layeredMemory.archiveRecall, isFalse);
+    expect(missing.layeredMemory.reflection, isFalse);
+    expect(missing.layeredMemory.layers, LayeredMemoryCapability.defaultLayers);
   });
 }

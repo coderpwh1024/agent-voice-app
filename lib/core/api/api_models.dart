@@ -118,6 +118,41 @@ class VoiceOption {
   String get displayName => name == id ? id : '$name · $id';
 }
 
+class LayeredMemoryCapability {
+  const LayeredMemoryCapability({
+    this.enabled = false,
+    this.archiveRecall = false,
+    this.reflection = false,
+    this.layers = defaultLayers,
+  });
+
+  static const List<String> defaultLayers = <String>[
+    'core_profile',
+    'semantic_entity',
+    'episodic',
+    'procedural',
+    'digest',
+  ];
+
+  factory LayeredMemoryCapability.fromJson(Map<String, dynamic> json) {
+    final rawLayers = (json['layers'] as List<dynamic>? ?? const <dynamic>[])
+        .map((item) => item.toString().trim())
+        .where((layer) => layer.isNotEmpty)
+        .toList(growable: false);
+    return LayeredMemoryCapability(
+      enabled: json['enabled'] == true,
+      archiveRecall: json['archive_recall'] == true,
+      reflection: json['reflection'] == true,
+      layers: rawLayers.isEmpty ? defaultLayers : rawLayers,
+    );
+  }
+
+  final bool enabled;
+  final bool archiveRecall;
+  final bool reflection;
+  final List<String> layers;
+}
+
 class VoiceCapabilities {
   const VoiceCapabilities({
     required this.enabled,
@@ -135,10 +170,7 @@ class VoiceCapabilities {
     this.inputFormat = 'pcm16_16000_mono',
     this.outputFormat = 'pcm16_24000_mono',
     this.inputModes = const ['conversation'],
-    this.localMemory = false,
-    this.localMemoryVersion = 1,
-    this.localMemoryCoreSlots = false,
-    this.localMemoryAutoApplyLayered = false,
+    this.layeredMemory = const LayeredMemoryCapability(),
   });
 
   factory VoiceCapabilities.fromJson(Map<String, dynamic> json) {
@@ -170,23 +202,9 @@ class VoiceCapabilities {
         voiceOptions.any((option) => option.id == configuredDefault)
         ? configuredDefault
         : voiceOptions.firstOrNull?.id;
-    final localMemoryMap = json['local_memory'] is Map
-        ? Map<String, dynamic>.from(json['local_memory'] as Map)
-        : null;
-    final rawLayeredVersion = localMemoryMap?['layered_version'];
-    final localMemoryVersion = rawLayeredVersion is int
-        ? rawLayeredVersion.clamp(1, 3)
-        : 1;
-    final localMemoryCoreSlots = localMemoryMap == null
-        ? false
-        : localMemoryMap.containsKey('core_slots')
-        ? localMemoryMap['core_slots'] == true
-        : localMemoryVersion >= 3;
-    final localMemoryAutoApplyLayered = localMemoryMap == null
-        ? false
-        : localMemoryMap.containsKey('auto_apply_layered')
-        ? localMemoryMap['auto_apply_layered'] == true
-        : localMemoryVersion >= 3;
+    final layeredMemoryMap = json['layered_memory'] is Map
+        ? Map<String, dynamic>.from(json['layered_memory'] as Map)
+        : const <String, dynamic>{};
 
     return VoiceCapabilities(
       enabled: json['enabled'] as bool? ?? false,
@@ -213,21 +231,12 @@ class VoiceCapabilities {
           (json['input_modes'] as List<dynamic>? ?? const ['conversation'])
               .whereType<String>()
               .toList(growable: false),
-      localMemory:
-          localMemoryMap != null &&
-          localMemoryMap['enabled'] == true &&
-          localMemoryMap['version'] == 1,
-      localMemoryVersion: localMemoryVersion,
-      localMemoryCoreSlots: localMemoryCoreSlots,
-      localMemoryAutoApplyLayered: localMemoryAutoApplyLayered,
+      layeredMemory: LayeredMemoryCapability.fromJson(layeredMemoryMap),
     );
   }
 
   final bool enabled;
-  final bool localMemory;
-  final int localMemoryVersion;
-  final bool localMemoryCoreSlots;
-  final bool localMemoryAutoApplyLayered;
+  final LayeredMemoryCapability layeredMemory;
   final int protocolVersion;
   final List<VoiceOption> voiceOptions;
   final String? defaultVoice;

@@ -16,7 +16,6 @@ import '../../core/audio/wake_phrase.dart';
 import '../../core/audio/wake_word_detector.dart';
 import '../../core/config/app_config.dart';
 import '../../core/location/device_location.dart';
-import '../../core/memory/local_memory_store.dart';
 
 enum VoiceConnectionState {
   disconnected,
@@ -148,38 +147,12 @@ class VoiceSessionController extends ChangeNotifier {
   final Set<String> _submittedConfirmations = {};
   String? executionRefreshError;
   int _refreshFailures = 0;
-  LocalMemoryStore? _localMemory;
-  String? localMemoryNotice;
-  bool _usingLocalMemory = false;
-  String? get localMemorySummary => !_usingLocalMemory || _localMemory == null
-      ? null
-      : '长期记忆 ${_localMemory!.entries.length} 条 · 待确认 ${_localMemory!.pending.length} 项 · 待整理 ${_localMemory!.queued} 项';
 
-  void _memoryChanged() {
-    if (!_disposed) notifyListeners();
-  }
+  bool get cloudLayeredMemoryEnabled =>
+      capabilities?.layeredMemory.enabled ?? false;
 
-  Future<void> _prepareLocalMemory() async {
-    if (_capabilities?.localMemory != true || _config.userId.isEmpty) {
-      _usingLocalMemory = false;
-      localMemoryNotice = '当前服务不支持在对话中使用手机上的长期记忆';
-      return;
-    }
-    final store = LocalMemoryStore.forConfig(_config);
-    await store.load();
-    _localMemory?.removeListener(_memoryChanged);
-    _localMemory = store;
-    store.addListener(_memoryChanged);
-    _usingLocalMemory = true;
-    unawaited(
-      store.process(
-        _api.extractLocalMemories,
-        version: _capabilities?.localMemoryVersion ?? 1,
-        coreSlots: _capabilities?.localMemoryCoreSlots,
-        autoApplyLayered: _capabilities?.localMemoryAutoApplyLayered,
-      ),
-    );
-  }
+  String? get cloudMemorySummary =>
+      cloudLayeredMemoryEnabled ? '云端五层记忆已启用' : null;
 
   bool canConfirmMemory(String? id) {
     final latest = _messages.reversed
@@ -585,10 +558,6 @@ class VoiceSessionController extends ChangeNotifier {
     _config = config;
     _api = AgentApiClient(config);
     _capabilities = null;
-    _localMemory?.removeListener(_memoryChanged);
-    _localMemory = null;
-    _usingLocalMemory = false;
-    localMemoryNotice = null;
     _error = null;
     notifyListeners();
   }
@@ -915,8 +884,6 @@ class VoiceSessionController extends ChangeNotifier {
         if (!granted) throw StateError('没有麦克风权限，请允许录音或直接输入文字');
       }
       _inputMode = inputMode;
-      await _prepareLocalMemory();
-      ensureCurrent();
       pendingSession = await _api.createVoiceSession(
         agentId: agentId,
         voice: selectedVoice,
@@ -926,7 +893,7 @@ class VoiceSessionController extends ChangeNotifier {
         wakeEngine: wakeActivation ? 'sherpa-onnx-1.13.8' : null,
         preRollSamples: wakeActivation ? _wakePreRollSamples : null,
         inputMode: inputMode,
-        memoryMode: _usingLocalMemory ? 'local' : 'cloud',
+        memoryMode: 'cloud',
       );
       ensureCurrent();
       _session = pendingSession;
@@ -1331,63 +1298,6 @@ class VoiceSessionController extends ChangeNotifier {
           break;
         }
         unawaited(_replyDeviceLocation(requestId, socket));
-      case 'memory.context.request':
-        final socket = _socket;
-        if (!_usingLocalMemory || socket == null || responseId == null) break;
-        try {
-          final context = await _localMemory!.context(
-            event['text'] as String? ?? '',
-            version: _capabilities?.localMemoryVersion ?? 1,
-            coreSlots: _capabilities?.localMemoryCoreSlots,
-          );
-          if (socket != _socket) break;
-          socket.sendJson(
-            clientEvent('memory.context', {
-              'response_id': responseId,
-              'context': context,
-            }),
-          );
-        } catch (_) {
-          localMemoryNotice = '本轮读取长期记忆失败，回答可能缺少个人上下文';
-          if (socket == _socket) {
-            socket.sendJson(
-              clientEvent('memory.context', {
-                'response_id': responseId,
-                'context': <String, Object?>{},
-              }),
-            );
-          }
-          notifyListeners();
-        }
-      case 'memory.context.unavailable':
-        localMemoryNotice = '本轮未及时取得长期记忆，回答可能缺少个人上下文';
-        notifyListeners();
-      case 'input.accepted':
-        final store = _localMemory;
-        if (!_usingLocalMemory ||
-            store == null ||
-            event['duplicate'] == true ||
-            event['memory_eligible'] != true) {
-          break;
-        }
-        try {
-          await store.enqueue(
-            sourceId: event['turn_id'] as String,
-            text: event['text'] as String,
-            threadId: _session?.threadId,
-          );
-          unawaited(
-            store.process(
-              _api.extractLocalMemories,
-              version: _capabilities?.localMemoryVersion ?? 1,
-              coreSlots: _capabilities?.localMemoryCoreSlots,
-              autoApplyLayered: _capabilities?.localMemoryAutoApplyLayered,
-            ),
-          );
-        } catch (_) {
-          localMemoryNotice = '本次记忆任务未保存，请到长期记忆页核对';
-          notifyListeners();
-        }
       case 'session.ready':
         _connectionId = event['connection_id'] as String;
         _inputSequence = 0;
@@ -1494,30 +1404,6 @@ class VoiceSessionController extends ChangeNotifier {
         final data = event['data'];
         if (responseId == null || data is! Map) {
           break;
-        }
-        final loop = data['loop'];
-        final store = _localMemory;
-        if (_usingLocalMemory &&
-            (_capabilities?.localMemoryVersion ?? 1) >= 2 &&
-            store != null &&
-            data['type'] == 'image.loop' &&
-            loop is Map &&
-            loop['status'] == 'ACCEPTED' &&
-            loop['accepted_image_id'] is int) {
-          final threadId = _session?.threadId;
-          unawaited(
-            store
-                .recordImageSelection(
-                  sourceId: responseId,
-                  imageId: loop['accepted_image_id'] as int,
-                  threadId: threadId,
-                )
-                .catchError((Object _) {
-                  debugPrint(
-                    '[LocalMemory] verified image selection persistence failed',
-                  );
-                }),
-          );
         }
         final execution = ExecutionSnapshot.tryParse(data);
         if (execution != null) {
@@ -1978,7 +1864,6 @@ class VoiceSessionController extends ChangeNotifier {
     _disposed = true;
     _locationEpoch++;
     unawaited(_locationSubscription?.cancel());
-    _localMemory?.removeListener(_memoryChanged);
     _backgroundTimer?.cancel();
     _recoveryEpoch++;
     _wakeArmed = false;

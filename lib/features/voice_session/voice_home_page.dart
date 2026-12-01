@@ -877,7 +877,7 @@ class _VoiceHomePageState extends State<VoiceHomePage>
                                 keyboardDismissBehavior:
                                     ScrollViewKeyboardDismissBehavior.onDrag,
                                 slivers: [
-                                  if (controller.localMemorySummary != null)
+                                  if (controller.cloudMemorySummary != null)
                                     SliverToBoxAdapter(
                                       child: Padding(
                                         padding: const EdgeInsets.fromLTRB(
@@ -887,24 +887,10 @@ class _VoiceHomePageState extends State<VoiceHomePage>
                                           0,
                                         ),
                                         child: Text(
-                                          controller.localMemorySummary!,
+                                          controller.cloudMemorySummary!,
                                           style: Theme.of(context)
                                               .textTheme
                                               .bodySmall,
-                                        ),
-                                      ),
-                                    ),
-                                  if (controller.localMemoryNotice != null)
-                                    SliverToBoxAdapter(
-                                      child: Padding(
-                                        padding: const EdgeInsets.all(16),
-                                        child: Text(
-                                          controller.localMemoryNotice!,
-                                          style: TextStyle(
-                                            color: Theme.of(context)
-                                                .colorScheme
-                                                .error,
-                                          ),
                                         ),
                                       ),
                                     ),

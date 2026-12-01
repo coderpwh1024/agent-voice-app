@@ -795,4 +795,96 @@ void main() {
     expect(controller.wakeWordEnabled, isFalse);
     expect(controller.error, contains('没有返回音频'));
   });
+
+  test(
+    'connects with cloud memory_mode and exposes cloud layered memory status',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final createdBodies = <Map<String, dynamic>>[];
+      server.listen((request) async {
+        if (WebSocketTransformer.isUpgradeRequest(request)) {
+          final socket = await WebSocketTransformer.upgrade(request);
+          socket.listen((message) {
+            final event = jsonDecode(message as String) as Map<String, dynamic>;
+            if (event['type'] == 'session.configure') {
+              socket.add(
+                jsonEncode({
+                  'type': 'session.ready',
+                  'connection_id': '00112233-4455-6677-8899-aabbccddeeff',
+                }),
+              );
+            }
+          });
+          return;
+        }
+        if (request.method == 'POST' && request.uri.path == '/voice/sessions') {
+          createdBodies.add(
+            jsonDecode(await utf8.decoder.bind(request).join())
+                as Map<String, dynamic>,
+          );
+        }
+        request.response.headers.contentType = ContentType.json;
+        final data = switch ((request.method, request.uri.path)) {
+          ('GET', '/voice/capabilities') => <String, Object?>{
+            'enabled': true,
+            'protocol_version': 1,
+            'voices': <String>['Cherry'],
+            'default_voice': 'Cherry',
+            'input_modes': <String>['conversation', 'text'],
+            'layered_memory': <String, Object?>{
+              'enabled': true,
+              'archive_recall': true,
+              'reflection': true,
+            },
+            'agents': <Object?>[
+              <String, Object?>{'id': 'voice-chat'},
+            ],
+          },
+          ('POST', '/voice/sessions') => <String, Object?>{
+            'session_id': '11111111-2222-4333-8444-555555555555',
+            'thread_id': 'thread-cloud',
+            'agent_id': 'voice-chat',
+            'voice': 'Cherry',
+            'input_mode': 'text',
+            'expires_at': '2099-01-01T00:00:00Z',
+          },
+          ('DELETE', _) => <String, Object?>{'status': 'closing'},
+          _ => throw StateError(
+            'Unexpected request: ${request.method} ${request.uri.path}',
+          ),
+        };
+        request.response.write(
+          jsonEncode(<String, Object?>{'code': 200, 'data': data}),
+        );
+        await request.response.close();
+      });
+
+      final audio = FakeAudioBridge();
+      final controller = VoiceSessionController(
+        config: AppConfig(
+          baseUrl: 'http://${server.address.host}:${server.port}',
+          accessToken: 'test-token',
+          userId: '42',
+        ),
+        audio: audio,
+      );
+      addTearDown(() async {
+        controller.dispose();
+        await audio.close();
+        await server.close(force: true);
+      });
+
+      expect(controller.cloudLayeredMemoryEnabled, isFalse);
+      expect(controller.cloudMemorySummary, isNull);
+
+      await controller.connect(
+        agentId: 'voice-chat',
+        voice: 'Cherry',
+        inputMode: 'text',
+      );
+      expect(controller.cloudLayeredMemoryEnabled, isTrue);
+      expect(controller.cloudMemorySummary, '云端五层记忆已启用');
+      expect(createdBodies.single['memory_mode'], 'cloud');
+    },
+  );
 }
