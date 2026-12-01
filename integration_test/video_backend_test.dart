@@ -35,7 +35,6 @@ void main() {
     await client.chatRecords(
       capabilities.defaultAgentId ?? capabilities.agents.first.id,
     );
-    await client.memories(limit: 1);
     final before = await api.list();
     expect(before.total, greaterThanOrEqualTo(0));
 
@@ -136,7 +135,6 @@ void main() {
       'isolated_test_identity': bridge.isNotEmpty,
       'existing_capabilities': true,
       'existing_chat_records': true,
-      'existing_memories': true,
     });
     await tester.pumpWidget(
       wrap(

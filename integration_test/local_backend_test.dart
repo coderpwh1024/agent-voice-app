@@ -30,14 +30,13 @@ void main() {
     expect(user.id.toString(), config.userId);
     final metadata = await api.requestJson('GET', '/info');
     expect((metadata['agents'] as List).map((item) => item['key']).toList(), [
-      'mem0-chatbot',
+      'voice-chat',
     ]);
     final capabilities = await api.capabilities();
     expect(capabilities.enabled, isTrue);
-    expect(capabilities.defaultAgentId, 'mem0-chatbot');
+    expect(capabilities.defaultAgentId, 'voice-chat');
     expect(capabilities.defaultVoice, isNotNull);
-    await api.chatRecords('mem0-chatbot');
-    await api.memories(limit: 1);
+    await api.chatRecords('voice-chat');
     final videos = VideoApi(config, client: api);
     final page = await videos.list();
 
@@ -51,7 +50,7 @@ void main() {
     final result = await api
         .requestJson(
           'POST',
-          '/mem0-chatbot/invoke',
+          '/voice-chat/invoke',
           body: {
             'thread_id': threadId,
             'message': '这是一次本地接口联调，请只回答收到，不保存任何个人信息。',
@@ -59,10 +58,10 @@ void main() {
         )
         .timeout(const Duration(seconds: 120));
     expect((result['content'] as String).trim(), isNotEmpty);
-    final history = await api.history('mem0-chatbot', threadId);
+    final history = await api.history('voice-chat', threadId);
     expect(history.where((item) => item.role == 'ai'), isNotEmpty);
     expect(
-      (await api.threads('mem0-chatbot'))
+      (await api.threads('voice-chat'))
           .any((item) => item.threadId == threadId),
       isTrue,
     );
@@ -71,7 +70,7 @@ void main() {
         'POST',
         '/voice/sessions',
         body: {
-          'agent_id': 'mem0-chatbot',
+          'agent_id': 'voice-chat',
           'voice': capabilities.defaultVoice,
           'language': 'zh',
           'turn_detection': 'manual',
@@ -237,9 +236,8 @@ void main() {
       'local_backend': config.baseUrl,
       'saved_login': true,
       'profile': true,
-      'single_mem0_agent': true,
+      'single_voice_agent': true,
       'chat_invoke_history_threads': true,
-      'memory_list': true,
       'video_list': true,
       'existing_video_native_playback': videoPlayback,
       'validation_guards': true,

@@ -152,7 +152,7 @@ void main() {
     () async {
       audio.permissionGranted = false;
       await controller.connect(
-        agentId: 'mem0-chatbot',
+        agentId: 'voice-chat',
         voice: 'Cherry',
         inputMode: 'text',
       );
@@ -180,7 +180,7 @@ void main() {
   test(
     'uncertain voice stays outside messages and memory until explicit send',
     () async {
-      await controller.connect(agentId: 'mem0-chatbot', voice: 'Cherry');
+      await controller.connect(agentId: 'voice-chat', voice: 'Cherry');
       final candidate = {
         'type': 'transcript.review',
         'input_id': 'voice-candidate',
@@ -216,7 +216,7 @@ void main() {
   test(
     'ending voice stops capture and prevents subsequent microphone uploads',
     () async {
-      await controller.connect(agentId: 'mem0-chatbot', voice: 'Cherry');
+      await controller.connect(agentId: 'voice-chat', voice: 'Cherry');
       audio.microphone.add(Uint8List(1280));
       await waitUntil(() => audioFrames == 1);
       await controller.stopVoiceInput();
@@ -232,7 +232,7 @@ void main() {
   );
 
   test('duplicate final transcripts do not duplicate human messages', () async {
-    await controller.connect(agentId: 'mem0-chatbot', voice: 'Cherry');
+    await controller.connect(agentId: 'voice-chat', voice: 'Cherry');
     final event = {
       'type': 'transcript.final',
       'input_id': 'same-input',
@@ -255,7 +255,7 @@ void main() {
         await permissionResult.future;
       };
       final connection = controller.connect(
-        agentId: 'mem0-chatbot',
+        agentId: 'voice-chat',
         voice: 'Cherry',
       );
       await permissionStarted.future;
@@ -280,7 +280,7 @@ void main() {
       ),
     );
     await controller.connect(
-      agentId: 'mem0-chatbot',
+      agentId: 'voice-chat',
       voice: 'Cherry',
       inputMode: 'text',
     );
@@ -302,7 +302,7 @@ void main() {
     'ordinary chat and named-place nearby query never request location',
     () async {
       await controller.connect(
-        agentId: 'mem0-chatbot',
+        agentId: 'voice-chat',
         voice: 'Cherry',
         inputMode: 'text',
       );
@@ -329,7 +329,7 @@ void main() {
       DeviceLocationFailure.permissionDenied,
     );
     await controller.connect(
-      agentId: 'mem0-chatbot',
+      agentId: 'voice-chat',
       voice: 'Cherry',
       inputMode: 'text',
     );
@@ -351,7 +351,7 @@ void main() {
         DeviceLocationFailure.timedOut,
       );
       await controller.connect(
-        agentId: 'mem0-chatbot',
+        agentId: 'voice-chat',
         voice: 'Cherry',
         inputMode: 'text',
       );
@@ -377,7 +377,7 @@ void main() {
         capturedAt: DateTime.utc(2026, 11, 12),
       ),
     );
-    await controller.connect(agentId: 'mem0-chatbot', voice: 'Cherry');
+    await controller.connect(agentId: 'voice-chat', voice: 'Cherry');
     sockets.last.add(
       jsonEncode({'type': 'transcript.final', 'text': '我附近有什么'}),
     );
@@ -429,7 +429,7 @@ void main() {
   });
 
   test('background voice request never accesses device location', () async {
-    await controller.connect(agentId: 'mem0-chatbot', voice: 'Cherry');
+    await controller.connect(agentId: 'voice-chat', voice: 'Cherry');
     controller.setBackgroundActive(false);
     sockets.last.add(
       jsonEncode({
@@ -453,7 +453,7 @@ void main() {
     'failed answer without audio returns to text readiness and keeps input',
     () async {
       await controller.connect(
-        agentId: 'mem0-chatbot',
+        agentId: 'voice-chat',
         voice: 'Cherry',
         inputMode: 'text',
       );
@@ -490,7 +490,7 @@ void main() {
   test(
     'dictation commits once, preserves fillers and waits for explicit send',
     () async {
-      await controller.startDictation(agentId: 'mem0-chatbot', voice: 'Cherry');
+      await controller.startDictation(agentId: 'voice-chat', voice: 'Cherry');
       expect(controller.dictationState, DictationState.recording);
       expect(sessions.single['input_mode'], 'transcription');
       expect(sessions.single['turn_detection'], 'manual');
@@ -512,7 +512,7 @@ void main() {
       );
       expect(events.where((event) => event['type'] == 'input.text'), isEmpty);
       await controller.connect(
-        agentId: 'mem0-chatbot',
+        agentId: 'voice-chat',
         voice: 'Cherry',
         inputMode: 'text',
       );
@@ -528,7 +528,7 @@ void main() {
 
   test('empty dictation creates no chat message', () async {
     transcript = '';
-    await controller.startDictation(agentId: 'mem0-chatbot', voice: 'Cherry');
+    await controller.startDictation(agentId: 'voice-chat', voice: 'Cherry');
     expect(await controller.finishDictation(), isEmpty);
     expect(controller.messages, isEmpty);
     expect(controller.isConnected, isFalse);
@@ -538,7 +538,7 @@ void main() {
     'dictation failure releases capture and keeps chat history intact',
     () async {
       failTranscription = true;
-      await controller.startDictation(agentId: 'mem0-chatbot', voice: 'Cherry');
+      await controller.startDictation(agentId: 'voice-chat', voice: 'Cherry');
       await expectLater(controller.finishDictation(), throwsStateError);
       expect(controller.dictationState, DictationState.idle);
       expect(controller.isConnected, isFalse);

@@ -61,14 +61,14 @@ void main() {
 
   test('honors backend defaults and never remaps an existing thread', () {
     final capabilities = VoiceCapabilities.fromJson({
-      'default_agent': 'mem0-chatbot',
+      'default_agent': 'voice-chat',
       'agents': [
         {'id': 'chatbot'},
-        {'id': 'mem0-chatbot'},
+        {'id': 'voice-chat'},
       ],
     });
-    expect(capabilities.defaultAgentId, 'mem0-chatbot');
-    expect(capabilities.selectAgent(null)?.id, 'mem0-chatbot');
+    expect(capabilities.defaultAgentId, 'voice-chat');
+    expect(capabilities.selectAgent(null)?.id, 'voice-chat');
     expect(
       capabilities.selectAgent('chatbot', hasExistingThread: true)?.id,
       'chatbot',
@@ -77,7 +77,7 @@ void main() {
       capabilities.selectAgent('removed-agent', hasExistingThread: true),
       isNull,
     );
-    expect(capabilities.selectAgent('removed-agent')?.id, 'mem0-chatbot');
+    expect(capabilities.selectAgent('removed-agent')?.id, 'voice-chat');
   });
 
   test('legacy and unavailable defaults fall back to an advertised agent', () {

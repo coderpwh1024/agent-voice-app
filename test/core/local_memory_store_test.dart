@@ -242,7 +242,7 @@ void main() {
       final file = File('${directory.path}/MEMORY.md');
       final previous = (await file.readAsString()).replaceFirst(
         '"mode":"local"',
-        '"mode":"mem0"',
+        '"mode":"cloud"',
       );
       await file.writeAsString(previous);
       final restored = LocalMemoryStore(directory: () async => directory);

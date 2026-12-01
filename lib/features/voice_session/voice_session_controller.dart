@@ -926,7 +926,7 @@ class VoiceSessionController extends ChangeNotifier {
         wakeEngine: wakeActivation ? 'sherpa-onnx-1.13.8' : null,
         preRollSamples: wakeActivation ? _wakePreRollSamples : null,
         inputMode: inputMode,
-        memoryMode: _usingLocalMemory ? 'local' : null,
+        memoryMode: _usingLocalMemory ? 'local' : 'cloud',
       );
       ensureCurrent();
       _session = pendingSession;

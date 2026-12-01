@@ -293,7 +293,7 @@ void main() {
         data = {
           'session_id': 'session-v3',
           'thread_id': 'thread-v3',
-          'agent_id': 'mem0-chatbot',
+          'agent_id': 'voice-chat',
           'voice': 'Cherry',
           'expires_at': '2099-01-01T00:00:00Z',
         };
@@ -317,7 +317,7 @@ void main() {
       await folder.delete(recursive: true);
     });
     await controller.connect(
-      agentId: 'mem0-chatbot',
+      agentId: 'voice-chat',
       voice: 'Cherry',
       inputMode: 'text',
     );

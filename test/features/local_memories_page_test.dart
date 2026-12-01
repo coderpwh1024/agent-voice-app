@@ -102,10 +102,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('长期记忆'), findsOneWidget);
         expect(find.text('3 条已保存记忆'), findsOneWidget);
-        expect(
-          find.textContaining(RegExp('mem0', caseSensitive: false)),
-          findsNothing,
-        );
+        expect(find.textContaining('voice-chat'), findsNothing);
         for (final label in ['添加记忆', '记忆管理']) {
           final size = tester.getSize(find.byTooltip(label));
           expect(size.width, greaterThanOrEqualTo(48));

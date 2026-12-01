@@ -274,9 +274,9 @@ class DeviceMemoryDocument {
     }
     final revision = header['revision'] as int? ?? 0;
     final epoch = header['epoch'] as int? ?? 0;
-    // Older files may contain the retired server mode.
+    // Support both local and cloud memory mode markers.
     final mode = header['mode'] ?? 'local';
-    if (revision < 0 || epoch < 0 || !['local', 'mem0'].contains(mode)) {
+    if (revision < 0 || epoch < 0 || !['local', 'cloud'].contains(mode)) {
       throw const FormatException('记忆版本或模式无效');
     }
     return DeviceMemoryDocument(

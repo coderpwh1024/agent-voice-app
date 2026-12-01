@@ -167,7 +167,7 @@ void main() {
         await request.response.close();
         return;
       }
-      expect(request.uri.path, '/mem0-chatbot/history');
+      expect(request.uri.path, '/voice-chat/history');
       expect(
         request.headers.value(HttpHeaders.authorizationHeader),
         'Bearer test-token',
@@ -200,7 +200,7 @@ void main() {
       audio: audio,
     );
     try {
-      await controller.loadHistory('mem0-chatbot', 'mem0-thread');
+      await controller.loadHistory('voice-chat', 'voice-thread');
       expect(controller.messages.first.memoryStatus, isNull);
       expect(controller.messages.last.memoryStatus, MemoryStatus.writeFailed);
       expect(

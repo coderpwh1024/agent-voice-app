@@ -34,7 +34,7 @@ class CapabilitiesController extends VoiceSessionController {
   }) async {
     activeSession = VoiceSession(
       sessionId: 'test-session',
-      threadId: 'new-mem0-thread',
+      threadId: 'new-voice-thread',
       agentId: agentId,
       voice: voice,
       expiresAt: DateTime.now().add(const Duration(minutes: 10)),
@@ -54,7 +54,7 @@ class CapabilitiesController extends VoiceSessionController {
 
 void main() {
   testWidgets(
-    'home preserves assistant selection without showing legacy implementation names',
+    'home preserves assistant selection and shows friendly display names',
     (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1;
@@ -63,7 +63,7 @@ void main() {
       final controller = CapabilitiesController({
         'enabled': true,
         'protocol_version': 1,
-        'default_agent': 'mem0-chatbot',
+        'default_agent': 'voice-chat',
         'voices': ['Cherry'],
         'agents': [
           {
@@ -72,7 +72,7 @@ void main() {
             'cancel_execution': true,
           },
           {
-            'id': 'mem0-chatbot',
+            'id': 'voice-chat',
             'speech_mode': 'streaming',
             'cancel_execution': true,
           },
@@ -96,12 +96,10 @@ void main() {
         tester
             .widget<DropdownButtonFormField<String>>(agentField())
             .initialValue,
-        'mem0-chatbot',
+        'voice-chat',
       );
-      expect(
-        find.textContaining(RegExp('mem0', caseSensitive: false)),
-        findsNothing,
-      );
+      expect(find.text('小美'), findsWidgets);
+      expect(find.textContaining('voice-chat'), findsNothing);
       expect(tester.getSize(agentField()).width, greaterThan(300));
       await tester.tap(find.byTooltip('关闭对话偏好'));
       await tester.pumpAndSettle();
@@ -116,15 +114,12 @@ void main() {
         tester
             .widget<DropdownButtonFormField<String>>(agentField())
             .initialValue,
-        'mem0-chatbot',
+        'voice-chat',
       );
       await tester.ensureVisible(agentField());
       await tester.tap(agentField());
       await tester.pump(const Duration(milliseconds: 400));
-      expect(
-        find.textContaining(RegExp('mem0', caseSensitive: false)),
-        findsNothing,
-      );
+      expect(find.textContaining('voice-chat'), findsNothing);
       await tester.tap(find.text('小美 · 基础对话').last);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));

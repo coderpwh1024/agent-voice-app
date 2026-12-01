@@ -23,7 +23,7 @@ String recordTime(DateTime date) {
 }
 
 String recordAgentName(String agentId) => switch (agentId) {
-  'mem0-chatbot' => '小美',
+  'voice-chat' => '小美',
   'chatbot' => '小美 · 基础对话',
   'research-assistant' => '研究助手',
   'rag-assistant' => '知识助手',
